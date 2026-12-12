@@ -1,16 +1,12 @@
 package dev.hoori.db.app;
 
-import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.document.Lexer;
 import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.document.Shell;
 import dev.hoori.db.core.document.SyntaxException;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.mcp.AgentQuery;
-import dev.hoori.db.core.mcp.McpTools;
-import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sql.EveryRow;
 import dev.hoori.db.core.sql.ReadWrite;
 import dev.hoori.db.core.sql.Secrets;
@@ -35,32 +31,12 @@ final class AgentQueries {
   private static final String SESSION_NAME = "the agent's read session";
   // The key of the lane that switches databases; no database is named with a NUL.
   private static final String SWITCHING = "\0switching";
-  private static final String OUTCOME_FAILED = "Failed";
-  private static final String OUTCOME_CANCELLED = "Cancelled";
-  private static final String QUERY_FAILED = "Query failed.";
-  private static final String NOT_CONNECTED = "The connection is not connected.";
   private static final Pattern QUOTES = Pattern.compile("(^[\"'`])|([\"'`]$)");
 
   private AgentQueries() {}
 
   /** Key for an agent session's read lane: per database on PostgreSQL, empty string elsewhere. */
   record LaneKey(UUID connectionId, String database) {}
-
-  /** Outcome of running one agent SQL query, ready for MCP response and session action history. */
-  record QueryRun(
-      McpTools.ToolResult result,
-      String outcomeLabel,
-      List<Field> fields,
-      List<List<Object>> rows,
-      int rowCount,
-      boolean truncated,
-      Duration duration) {
-
-    static QueryRun failed(String message, String outcomeLabel, Duration duration) {
-      return new QueryRun(
-          McpTools.ToolResult.error(message), outcomeLabel, null, null, -1, false, duration);
-    }
-  }
 
   /**
    * Masks SQL passwords, MongoDB {@code secretFields}, and any occurrence of the connection's
@@ -185,13 +161,13 @@ final class AgentQueries {
       String statement,
       Script.Parsed parsed,
       int maxRows,
-      Consumer<QueryRun> onDone) {
+      Consumer<AgentRun> onDone) {
     var live = s.catalog.live(connectionId);
     if (live == null || !(live.phase instanceof Live.Connected connected)) {
-      onDone.accept(QueryRun.failed(NOT_CONNECTED, OUTCOME_FAILED, Duration.ZERO));
+      onDone.accept(AgentRun.notConnected());
       return null;
     }
-    String reqDb = blankToNull(requestedDatabase);
+    String reqDb = AgentCatalog.optionalName(requestedDatabase);
     boolean perDb = connected.database() != null;
     String openDb = "";
     if (perDb) {
@@ -201,7 +177,7 @@ final class AgentQueries {
     var key = keyFor(connectionId, openDb, useDb);
     var session = acquireLane(s, readLanes, key, openDb);
     if (session == null) {
-      onDone.accept(QueryRun.failed(NOT_CONNECTED, OUTCOME_FAILED, Duration.ZERO));
+      onDone.accept(AgentRun.notConnected());
       return null;
     }
     return session
@@ -231,7 +207,7 @@ final class AgentQueries {
     if (live == null || !(live.phase instanceof Live.Connected connected)) {
       return null;
     }
-    String reqDb = blankToNull(requestedDatabase);
+    String reqDb = AgentCatalog.optionalName(requestedDatabase);
     if (connected.database() != null) {
       return keyFor(connectionId, reqDb != null ? reqDb : connected.database(), null);
     }
@@ -272,7 +248,7 @@ final class AgentQueries {
       LaneKey key,
       Live live,
       AgentQuery.Outcome outcome,
-      Consumer<QueryRun> onDone) {
+      Consumer<AgentRun> onDone) {
     if (outcome.connectionLost()) {
       closeLane(s, readLanes, key);
       if (outcome instanceof AgentQuery.Outcome.Rows) {
@@ -285,24 +261,16 @@ final class AgentQueries {
     }
     switch (outcome) {
       case AgentQuery.Outcome.Refused(var msg) ->
-        onDone.accept(QueryRun.failed(msg, "Refused", Duration.ZERO));
-      case AgentQuery.Outcome.Rows(
-          var fields,
-          var rows,
-          var json,
-          var truncated,
-          var _,
-          var _,
-          var took,
-          var _) -> {
-        String label = truncated ? "Truncated" : "OK";
-        onDone.accept(new QueryRun(
-            McpTools.ToolResult.ok(json), label, fields, rows, rows.size(), truncated, took));
-      }
-      case AgentQuery.Outcome.Failed(var failure, var took, var _) -> {
+        onDone.accept(AgentRun.failed(msg, AgentHistory.REFUSED, Duration.ZERO));
+      case AgentQuery.Outcome.Rows rows ->
+        onDone.accept(AgentRun.rows(
+            rows.json(), rows.fields(), rows.rows(), rows.truncated(), rows.took(), List.of()));
+      case AgentQuery.Outcome.Failed failed -> {
+        var failure = failed.failure();
         String label =
-            failure.kind() == Failure.Kind.CANCELLED ? OUTCOME_CANCELLED : OUTCOME_FAILED;
-        onDone.accept(QueryRun.failed(formatFailure(live, failure), label, took));
+            failure.kind() == Failure.Kind.CANCELLED ? AgentHistory.CANCELLED : AgentHistory.FAILED;
+        onDone.accept(
+            AgentRun.failed(AgentErrors.QUERY.message(live, failure), label, failed.took()));
       }
     }
   }
@@ -313,23 +281,11 @@ final class AgentQueries {
       LaneKey key,
       Live live,
       Exception error,
-      Consumer<QueryRun> onDone) {
-    if (error instanceof ConnectionException ce) {
+      Consumer<AgentRun> onDone) {
+    if (Lane.disconnected(error)) {
       closeLane(s, readLanes, key);
-      onDone.accept(
-          QueryRun.failed(Words.title(ce.failure()) + ".", OUTCOME_FAILED, Duration.ZERO));
-      return;
     }
-    if (error instanceof QueryException qe) {
-      if (qe.connectionLost()) {
-        closeLane(s, readLanes, key);
-      }
-      String label =
-          qe.failure() == QueryException.Failure.CANCELLED ? OUTCOME_CANCELLED : OUTCOME_FAILED;
-      onDone.accept(QueryRun.failed(formatQueryException(live, qe), label, Duration.ZERO));
-      return;
-    }
-    onDone.accept(QueryRun.failed(QUERY_FAILED, OUTCOME_FAILED, Duration.ZERO));
+    onDone.accept(AgentErrors.QUERY.failed(live, error));
   }
 
   /** Closes and removes one read lane (e.g. after a failed rollback or lost connection). */
@@ -367,32 +323,5 @@ final class AgentQueries {
       session.lane().close();
     }
     Arrays.fill(session.password(), '\0');
-  }
-
-  private static String formatFailure(Live live, Failure failure) {
-    String detail = AgentCatalog.safeDetail(live, failure.message());
-    return switch (failure.kind()) {
-      case CONNECTION_LOST -> "The connection was lost.";
-      case CANCELLED -> "The query was cancelled.";
-      case TIMEOUT -> detail.isEmpty() ? "The query timed out." : detail;
-      case ACCESS_DENIED -> detail.isEmpty() ? "Access denied." : detail;
-      case INVALID -> detail.isEmpty() ? "Invalid query." : detail;
-      case CONSTRAINT, OTHER -> detail.isEmpty() ? QUERY_FAILED : detail;
-    };
-  }
-
-  private static String formatQueryException(Live live, QueryException qe) {
-    String detail = AgentCatalog.safeDetail(live, qe.detail());
-    return switch (qe.failure()) {
-      case CONNECTION_LOST, ABORTED -> "The connection was lost.";
-      case CANCELLED -> "The query was cancelled.";
-      case ACCESS_DENIED -> detail.isEmpty() ? "Access denied." : detail;
-      case NOT_FOUND -> detail.isEmpty() ? "Object not found." : detail;
-      case CLAUSE_REFUSED, COLUMNS_CHANGED, OTHER -> detail.isEmpty() ? QUERY_FAILED : detail;
-    };
-  }
-
-  private static String blankToNull(String value) {
-    return value == null || value.isEmpty() ? null : value;
   }
 }

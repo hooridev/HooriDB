@@ -11,9 +11,6 @@ S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Host.onLog
 S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Target.afterChange
 S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Target.beforeStage
 S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Target.onCleared
-S1192 app/src/main/java/dev/hoori/db/app/AgentWrites.java "Agent rollback failed: "
-S1192 app/src/main/java/dev/hoori/db/app/AgentWrites.java "Execution failed."
-S1192 app/src/main/java/dev/hoori/db/app/AgentWrites.java "The connection was lost."
 S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Duplicate"
 S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Refresh"
 S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Rename…"
@@ -34,7 +31,6 @@ S1845 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab refresh/REFRESH
 S1845 app/src/main/java/dev/hoori/db/app/Updates.java#Updates dismiss/DISMISS
 S3358 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.explain
 S3358 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.pendingCount
-S3776 app/src/main/java/dev/hoori/db/app/AgentWrites.java#AgentWrites.rollBackAndClose
 S3776 app/src/main/java/dev/hoori/db/app/CatalogModel.java#CatalogModel.children
 S3776 app/src/main/java/dev/hoori/db/app/CatalogModel.java#CatalogModel.icon
 S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.items
@@ -209,7 +205,6 @@ S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Syntax
 S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Tab
 S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses ValuePanel
 S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Words
-S6916 app/src/main/java/dev/hoori/db/app/AgentWrites.java#AgentWrites.updateAfterExecute
 S6916 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.cancel
 S7467 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.auxiliary
 S7467 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.fill

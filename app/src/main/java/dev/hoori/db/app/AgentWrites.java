@@ -2,7 +2,6 @@ package dev.hoori.db.app;
 
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
@@ -34,11 +33,8 @@ import java.util.function.Consumer;
 final class AgentWrites {
 
   private static final String SESSION_NAME = "the agent's write session";
-  private static final String NOT_CONNECTED = "The connection is not connected.";
   static final String ROLLBACK_FINISHING =
       "A rollback of this transaction is finishing in HooriDB. Try again.";
-  private static final String OUTCOME_FAILED = "Failed";
-  private static final String OUTCOME_CANCELLED = "Cancelled";
   private static final String OUTCOME_COMMITTED = "Committed";
   private static final String OUTCOME_ROLLED_BACK = "Rolled back";
   private static final String OUTCOME_UNCERTAIN = "Uncertain";
@@ -136,6 +132,43 @@ final class AgentWrites {
       return !documents && !busy() && laneSession != null && atStake();
     }
 
+    void recordExecution(String maskedStatement, AgentExecute.Outcome outcome) {
+      serverTx = outcome.transaction();
+      switch (outcome) {
+        case AgentExecute.Outcome.Rows _, AgentExecute.Outcome.Count _ -> {
+          if (serverTx == Transaction.NONE) {
+            clearTransaction();
+          } else {
+            addStatement(maskedStatement);
+          }
+        }
+        case AgentExecute.Outcome.Failed failed ->
+          failedStatement(maskedStatement, failed.failure().kind());
+        case AgentExecute.Outcome.Refused _ -> releaseUnusedPin();
+      }
+    }
+
+    private void failedStatement(String maskedStatement, Failure.Kind reason) {
+      if (serverTx == Transaction.NONE) {
+        clearTransaction();
+      } else if (serverTx == Transaction.UNKNOWN
+          || reason == Failure.Kind.CANCELLED
+          || reason == Failure.Kind.TIMEOUT) {
+        addStatement(maskedStatement);
+      } else if (serverTx == Transaction.FAILED) {
+        empty = false;
+      } else if (statements.isEmpty()) {
+        // The first statement failed without changing rows.
+        pinnedDatabase = null;
+      }
+    }
+
+    private void releaseUnusedPin() {
+      if (statements.isEmpty() && !atStake()) {
+        pinnedDatabase = null;
+      }
+    }
+
     void addStatement(String maskedSql) {
       statements.add(maskedSql);
       statementVersion++;
@@ -148,34 +181,6 @@ final class AgentWrites {
       pinnedDatabase = null;
       statements.clear();
       statementVersion++;
-    }
-  }
-
-  /** Outcome of running one agent SQL {@code execute} statement. */
-  record ExecuteRun(
-      McpTools.ToolResult result,
-      String outcomeLabel,
-      List<Field> fields,
-      List<List<Object>> rows,
-      int rowCount,
-      long affectedRows,
-      boolean truncated,
-      Duration duration,
-      String loss,
-      String warnings) { // the server's warnings of a statement that ran, one a line, or null
-
-    static ExecuteRun failed(String message, String outcomeLabel, Duration duration) {
-      return new ExecuteRun(
-          McpTools.ToolResult.error(message),
-          outcomeLabel,
-          null,
-          null,
-          -1,
-          -1,
-          false,
-          duration,
-          null,
-          null);
     }
   }
 
@@ -227,7 +232,7 @@ final class AgentWrites {
     if (ws == null || ws.pinnedDatabase == null) {
       return null;
     }
-    String req = blankToNull(requestedDatabase);
+    String req = AgentCatalog.optionalName(requestedDatabase);
     if (req == null || req.equals(ws.pinnedDatabase)) {
       return null;
     }
@@ -246,7 +251,7 @@ final class AgentWrites {
     if (ws != null && ws.pinnedDatabase != null) {
       return ws.pinnedDatabase;
     }
-    String req = blankToNull(requestedDatabase);
+    String req = AgentCatalog.optionalName(requestedDatabase);
     if (req != null) {
       return req;
     }
@@ -293,14 +298,14 @@ final class AgentWrites {
       String statement,
       Script.Parsed parsed,
       String maskedStatement,
-      Consumer<ExecuteRun> onDone) {
+      Consumer<AgentRun> onDone) {
     if (rollbackFinishing(ws)) {
-      onDone.accept(ExecuteRun.failed(ROLLBACK_FINISHING, OUTCOME_FAILED, Duration.ZERO));
+      onDone.accept(AgentRun.failed(ROLLBACK_FINISHING, AgentHistory.FAILED, Duration.ZERO));
       return null;
     }
     var live = s.catalog.live(ws.connectionId);
     if (live == null || !(live.phase instanceof Live.Connected connected)) {
-      onDone.accept(ExecuteRun.failed(NOT_CONNECTED, OUTCOME_FAILED, Duration.ZERO));
+      onDone.accept(AgentRun.notConnected());
       return null;
     }
     String targetDb = resolvedDatabase(s, ws, ws.connectionId, requestedDatabase);
@@ -308,7 +313,7 @@ final class AgentWrites {
     String openDb = perDb ? targetDb : "";
     String useDb = perDb || targetDb.isEmpty() ? null : targetDb;
     if (!ensureWriteLane(s, ws, openDb, useDb)) {
-      onDone.accept(ExecuteRun.failed(NOT_CONNECTED, OUTCOME_FAILED, Duration.ZERO));
+      onDone.accept(AgentRun.notConnected());
       return null;
     }
     if (!ws.documents && ws.pinnedDatabase == null) {
@@ -364,7 +369,7 @@ final class AgentWrites {
       Live live,
       String maskedStatement,
       Executed executed,
-      Consumer<ExecuteRun> onDone) {
+      Consumer<AgentRun> onDone) {
     ws.runningExecute = null;
     boolean sameLane = ws.laneSession == ranSession;
     var outcome = executed.outcome();
@@ -373,12 +378,12 @@ final class AgentWrites {
         && (unanswered(ws, sameLane, lost || failure.kind() == Failure.Kind.CANCELLED)
             || ws.documents && lost)) {
       lostWrite(s, ws, sameLane, lost);
-      onDone.accept(ExecuteRun.failed(writeUncertain(lost), OUTCOME_UNCERTAIN, took));
+      onDone.accept(AgentRun.failed(writeUncertain(lost), OUTCOME_UNCERTAIN, took));
       drainIfSameLane(ws, sameLane);
       return;
     }
     int earlier = ws.statements.size();
-    var run = toExecuteRun(live, outcome, executed.messages());
+    var run = toRun(live, outcome, executed.messages());
     if (sameLane) {
       ws.laneUsedDb = executed.usedDb();
       updateAfterExecute(s, ws, maskedStatement, outcome);
@@ -395,7 +400,7 @@ final class AgentWrites {
    * a deadlock's rollback does, says so in the result and the notices, so that no write is lost
    * unsaid.
    */
-  private static ExecuteRun withLoss(State s, WriteSession ws, int earlier, ExecuteRun run) {
+  private static AgentRun withLoss(State s, WriteSession ws, int earlier, AgentRun run) {
     if (earlier == 0 || !ws.statements.isEmpty()) {
       return run;
     }
@@ -404,19 +409,7 @@ final class AgentWrites {
         + (earlier == 1 ? " earlier statement is" : " earlier statements are")
         + " lost.";
     s.notice(connectionName(s, ws.connectionId), AgentExecute.ROLLBACK_SQL, loss, true, null);
-    var failed =
-        ExecuteRun.failed(run.result().text() + " " + loss, run.outcomeLabel(), run.duration());
-    return new ExecuteRun(
-        failed.result(),
-        failed.outcomeLabel(),
-        null,
-        null,
-        -1,
-        -1,
-        false,
-        failed.duration(),
-        loss,
-        null);
+    return run.withLoss(loss);
   }
 
   private static void updateAfterExecute(
@@ -428,100 +421,42 @@ final class AgentWrites {
     if (ws.documents) {
       return;
     }
-    ws.serverTx = outcome.transaction();
-    switch (outcome) {
-      case AgentExecute.Outcome.Rows _, AgentExecute.Outcome.Count _ -> {
-        if (outcome.transaction() == Transaction.NONE) {
-          ws.clearTransaction();
-        } else {
-          ws.addStatement(maskedStatement);
-        }
-      }
-      case AgentExecute.Outcome.Failed(var failure, var tx, var _, var _, var _) -> {
-        if (tx == Transaction.NONE) {
-          ws.clearTransaction();
-        } else if (tx == Transaction.UNKNOWN
-            || failure.kind() == Failure.Kind.CANCELLED
-            || failure.kind() == Failure.Kind.TIMEOUT) {
-          ws.addStatement(maskedStatement);
-        } else if (tx == Transaction.FAILED) {
-          ws.empty = false;
-        } else if (ws.statements.isEmpty()) {
-          // Failed on first statement without changing rows; clear pin if nothing uncommitted.
-          ws.pinnedDatabase = null;
-        }
-      }
-      case AgentExecute.Outcome.Refused _ -> {
-        if (ws.statements.isEmpty() && !ws.atStake()) {
-          ws.pinnedDatabase = null;
-        }
-      }
-    }
+    ws.recordExecution(maskedStatement, outcome);
   }
 
-  private static ExecuteRun toExecuteRun(
-      Live live, AgentExecute.Outcome outcome, List<Message> messages) {
+  private static AgentRun toRun(Live live, AgentExecute.Outcome outcome, List<Message> messages) {
     var warnings = warningTexts(live, messages);
-    String counted = warnings.isEmpty() ? "" : ", " + counted(warnings.size(), "warning");
-    String warningLines = warnings.isEmpty() ? null : String.join("\n", warnings);
     return switch (outcome) {
       case AgentExecute.Outcome.Refused(var msg) ->
-        ExecuteRun.failed(msg, "Refused", Duration.ZERO);
-      case AgentExecute.Outcome.Rows(
-          var fields,
-          var rows,
-          var json,
-          var truncated,
-          var _,
-          var _,
-          var _,
-          var took,
-          var _) -> {
-        String label = truncated ? "Truncated" : "OK";
-        addWarnings(json, warnings);
-        yield new ExecuteRun(
-            McpTools.ToolResult.ok(json),
-            label + counted,
-            fields,
-            rows,
-            rows.size(),
-            -1,
-            truncated,
-            took,
-            null,
-            warningLines);
+        AgentRun.failed(msg, AgentHistory.REFUSED, Duration.ZERO);
+      case AgentExecute.Outcome.Rows rows -> {
+        addWarnings(rows.json(), warnings);
+        yield AgentRun.rows(
+            rows.json(), rows.fields(), rows.rows(), rows.truncated(), rows.took(), warnings);
       }
-      case AgentExecute.Outcome.Count(var affected, var json, var _, var took, var _) -> {
-        addWarnings(json, warnings);
-        yield new ExecuteRun(
-            McpTools.ToolResult.ok(json),
-            "OK" + counted,
-            null,
-            null,
-            -1,
-            affected,
-            false,
-            took,
-            null,
-            warningLines);
+      case AgentExecute.Outcome.Count count -> {
+        addWarnings(count.json(), warnings);
+        yield AgentRun.changed(count.json(), count.affectedRows(), count.took(), warnings);
       }
-      case AgentExecute.Outcome.Failed(var failure, var _, var took, var _, var written) -> {
+      case AgentExecute.Outcome.Failed failed -> {
+        var failure = failed.failure();
+        long written = failed.affectedRows();
+        var took = failed.took();
         String label =
-            failure.kind() == Failure.Kind.CANCELLED ? OUTCOME_CANCELLED : OUTCOME_FAILED;
+            failure.kind() == Failure.Kind.CANCELLED ? AgentHistory.CANCELLED : AgentHistory.FAILED;
+        String message = AgentErrors.EXECUTE.message(live, failure);
         yield written < 0
-            ? ExecuteRun.failed(formatFailure(live, failure), label, took)
-            : partlyWritten(formatFailure(live, failure), label, took, written);
+            ? AgentRun.failed(message, label, took)
+            : partlyWritten(message, label, took, written);
       }
     };
   }
 
   // A MongoDB write that failed after it changed some documents, which stay changed.
-  private static ExecuteRun partlyWritten(
-      String message, String label, Duration took, long written) {
+  private static AgentRun partlyWritten(String message, String label, Duration took, long written) {
     String text = message + " Before it failed, it changed " + counted(written, "document")
         + ", which stay changed.";
-    return new ExecuteRun(
-        McpTools.ToolResult.error(text), label, null, null, -1, written, false, took, null, null);
+    return AgentRun.partial(text, label, took, written);
   }
 
   private static void onExecuteError(
@@ -531,45 +466,32 @@ final class AgentWrites {
       Live live,
       String maskedStatement,
       Exception error,
-      Consumer<ExecuteRun> onDone) {
+      Consumer<AgentRun> onDone) {
     ws.runningExecute = null;
     boolean sameLane = ws.laneSession == ranSession;
     boolean lost = Lane.disconnected(error);
     if (unanswered(ws, sameLane, noAnswer(error)) || ws.documents && lost) {
       lostWrite(s, ws, sameLane, lost);
-      onDone.accept(ExecuteRun.failed(writeUncertain(lost), OUTCOME_UNCERTAIN, Duration.ZERO));
+      onDone.accept(AgentRun.failed(writeUncertain(lost), OUTCOME_UNCERTAIN, Duration.ZERO));
       drainIfSameLane(ws, sameLane);
       return;
     }
     int earlier = sameLane ? ws.statements.size() : 0;
-    if (error instanceof ConnectionException ce) {
+    var failed = AgentErrors.EXECUTE.failed(live, error);
+    if (error instanceof ConnectionException || error instanceof QueryException) {
       if (sameLane) {
-        dropWriteLane(s, ws);
+        if (error instanceof QueryException query) {
+          markExecuteQueryError(s, ws, maskedStatement, query);
+        } else {
+          dropWriteLane(s, ws);
+        }
       }
-      onDone.accept(withLoss(
-          s,
-          ws,
-          earlier,
-          ExecuteRun.failed(Words.title(ce.failure()) + ".", OUTCOME_FAILED, Duration.ZERO)));
-      drainIfSameLane(ws, sameLane);
-      return;
-    }
-    if (error instanceof QueryException qe) {
-      if (sameLane) {
-        markExecuteQueryError(s, ws, maskedStatement, qe);
-      }
-      String label =
-          qe.failure() == QueryException.Failure.CANCELLED ? OUTCOME_CANCELLED : OUTCOME_FAILED;
-      onDone.accept(withLoss(
-          s, ws, earlier, ExecuteRun.failed(formatQueryException(live, qe), label, Duration.ZERO)));
-      drainIfSameLane(ws, sameLane);
-      return;
-    }
-    if (sameLane && !ws.documents) {
+      failed = withLoss(s, ws, earlier, failed);
+    } else if (sameLane && !ws.documents) {
       ws.serverTx = Transaction.UNKNOWN;
       ws.addStatement(maskedStatement);
     }
-    onDone.accept(ExecuteRun.failed("Execution failed.", OUTCOME_FAILED, Duration.ZERO));
+    onDone.accept(failed);
     drainIfSameLane(ws, sameLane);
   }
 
@@ -622,7 +544,7 @@ final class AgentWrites {
     if (ws == null || ws.laneSession == null || ws.laneSession.lane().broken()) {
       onDone.accept(new EndRun(
           McpTools.ToolResult.error("No open transaction to commit on this connection."),
-          OUTCOME_FAILED,
+          AgentHistory.FAILED,
           Duration.ZERO,
           false,
           false));
@@ -631,7 +553,7 @@ final class AgentWrites {
     if (rollbackFinishing(ws)) {
       onDone.accept(new EndRun(
           McpTools.ToolResult.error(ROLLBACK_FINISHING),
-          OUTCOME_FAILED,
+          AgentHistory.FAILED,
           Duration.ZERO,
           false,
           false));
@@ -734,7 +656,7 @@ final class AgentWrites {
     };
     onDone.accept(new EndRun(
         McpTools.ToolResult.error(msg),
-        before == Transaction.UNKNOWN ? OUTCOME_UNCERTAIN : OUTCOME_FAILED,
+        before == Transaction.UNKNOWN ? OUTCOME_UNCERTAIN : AgentHistory.FAILED,
         finished.took(),
         false,
         before == Transaction.UNKNOWN));
@@ -759,10 +681,10 @@ final class AgentWrites {
         ws.serverTx = finished.after();
       }
     }
-    String detail = formatFailure(live, finished.failure());
+    String detail = AgentErrors.EXECUTE.message(live, finished.failure());
     s.notice(connName, AgentExecute.COMMIT_SQL, "Agent commit failed: " + detail, true, null);
     onDone.accept(new EndRun(
-        McpTools.ToolResult.error(detail), OUTCOME_FAILED, finished.took(), false, false));
+        McpTools.ToolResult.error(detail), AgentHistory.FAILED, finished.took(), false, false));
   }
 
   // The connection was lost once COMMIT was sent: whether it took effect is not known.
@@ -812,13 +734,13 @@ final class AgentWrites {
         ws.serverTx = Transaction.UNKNOWN;
       }
     }
-    String detail = formatException(live, error, "Commit failed.");
+    String detail = AgentErrors.EXECUTE.message(live, error, "Commit failed.");
     if (lost) { // before COMMIT was sent: nothing was committed, and the transaction is gone
       detail += " COMMIT was not sent; the server rolls back the transaction and its statements.";
     }
     s.notice(connName, AgentExecute.COMMIT_SQL, "Agent commit failed: " + detail, true, null);
-    onDone.accept(
-        new EndRun(McpTools.ToolResult.error(detail), OUTCOME_FAILED, Duration.ZERO, false, false));
+    onDone.accept(new EndRun(
+        McpTools.ToolResult.error(detail), AgentHistory.FAILED, Duration.ZERO, false, false));
   }
 
   /**
@@ -868,7 +790,7 @@ final class AgentWrites {
             "The connection was lost while rolling back; the server rolls back uncommitted work.";
         s.notice(connName, AgentExecute.ROLLBACK_SQL, msg, false, null);
         onDone.accept(new EndRun(
-            McpTools.ToolResult.error(msg), OUTCOME_FAILED, finished.took(), true, false));
+            McpTools.ToolResult.error(msg), AgentHistory.FAILED, finished.took(), true, false));
         return;
       }
       if (sameLane) {
@@ -878,10 +800,10 @@ final class AgentWrites {
           ws.serverTx = failed.after();
         }
       }
-      String detail = formatFailure(live, failed.failure());
-      s.notice(connName, AgentExecute.ROLLBACK_SQL, "Agent rollback failed: " + detail, true, null);
+      String detail = AgentErrors.EXECUTE.message(live, failed.failure());
+      rollbackNotice(s, connName, detail, true);
       onDone.accept(new EndRun(
-          McpTools.ToolResult.error(detail), OUTCOME_FAILED, finished.took(), false, false));
+          McpTools.ToolResult.error(detail), AgentHistory.FAILED, finished.took(), false, false));
       return;
     }
     if (sameLane) {
@@ -919,10 +841,10 @@ final class AgentWrites {
         ws.serverTx = Transaction.UNKNOWN;
       }
     }
-    String detail = formatException(live, error, "Rollback failed.");
-    s.notice(connName, AgentExecute.ROLLBACK_SQL, "Agent rollback failed: " + detail, !lost, null);
-    onDone.accept(
-        new EndRun(McpTools.ToolResult.error(detail), OUTCOME_FAILED, Duration.ZERO, lost, false));
+    String detail = AgentErrors.EXECUTE.message(live, error, "Rollback failed.");
+    rollbackNotice(s, connName, detail, !lost);
+    onDone.accept(new EndRun(
+        McpTools.ToolResult.error(detail), AgentHistory.FAILED, Duration.ZERO, lost, false));
   }
 
   /**
@@ -962,6 +884,16 @@ final class AgentWrites {
       tornDown(waiting, true, ended(), onDone);
       return;
     }
+    rollbackBeforeClose(s, connId, laneSession, statements, waiting, onDone);
+  }
+
+  private static void rollbackBeforeClose(
+      State s,
+      UUID connId,
+      CatalogTree.Session laneSession,
+      int statements,
+      List<Consumer<EndRun>> waiting,
+      Consumer<Boolean> onDone) {
     var live = s.catalog.live(connId);
     String connName = connectionName(s, connId);
     var sql = endSql(s, connId, false);
@@ -988,13 +920,8 @@ final class AgentWrites {
             error -> {
               if (settled.compareAndSet(false, true)) {
                 boolean lost = Lane.disconnected(error);
-                String detail = formatException(live, error, "Rollback failed.");
-                s.notice(
-                    connName,
-                    AgentExecute.ROLLBACK_SQL,
-                    "Agent rollback failed: " + detail,
-                    !lost,
-                    null);
+                String detail = AgentErrors.EXECUTE.message(live, error, "Rollback failed.");
+                rollbackNotice(s, connName, detail, !lost);
                 closeSession(s, connId, laneSession);
                 s.closed();
                 tornDown(waiting, lost, ended(), onDone);
@@ -1115,7 +1042,7 @@ final class AgentWrites {
             McpTools.ToolResult.error(
                 "Rolling back the transaction as its write session closed failed; see HooriDB's"
                     + " notices."),
-            OUTCOME_FAILED,
+            AgentHistory.FAILED,
             Duration.ZERO,
             false,
             true);
@@ -1163,8 +1090,8 @@ final class AgentWrites {
           null);
       return true;
     }
-    String detail = formatFailure(live, failed.failure());
-    s.notice(connName, AgentExecute.ROLLBACK_SQL, "Agent rollback failed: " + detail, true, null);
+    String detail = AgentErrors.EXECUTE.message(live, failed.failure());
+    rollbackNotice(s, connName, detail, true);
     return false;
   }
 
@@ -1178,7 +1105,7 @@ final class AgentWrites {
         ws,
         new EndRun(
             McpTools.ToolResult.error("The connection was lost."),
-            OUTCOME_FAILED,
+            AgentHistory.FAILED,
             Duration.ZERO,
             true,
             false));
@@ -1231,47 +1158,14 @@ final class AgentWrites {
     }
   }
 
+  private static void rollbackNotice(State s, String connection, String detail, boolean error) {
+    s.notice(
+        connection, AgentExecute.ROLLBACK_SQL, "Agent rollback failed: " + detail, error, null);
+  }
+
   private static String connectionName(State s, UUID connectionId) {
     var profile = s.profile(connectionId);
     return profile == null ? "Connection" : Agents.safeConnectionName(profile);
-  }
-
-  private static String formatException(Live live, Exception error, String fallback) {
-    if (error instanceof ConnectionException ce) {
-      return Words.title(ce.failure()) + ".";
-    }
-    if (error instanceof QueryException qe) {
-      return formatQueryException(live, qe);
-    }
-    return fallback;
-  }
-
-  private static String formatFailure(Live live, Failure failure) {
-    String detail = AgentCatalog.safeDetail(live, failure.message());
-    return switch (failure.kind()) {
-      case CONNECTION_LOST -> "The connection was lost.";
-      case CANCELLED -> "The statement was cancelled.";
-      case TIMEOUT -> detail.isEmpty() ? "The statement timed out." : detail;
-      case ACCESS_DENIED -> detail.isEmpty() ? "Access denied." : detail;
-      case INVALID -> detail.isEmpty() ? "Invalid statement." : detail;
-      case CONSTRAINT, OTHER -> detail.isEmpty() ? "Execution failed." : detail;
-    };
-  }
-
-  private static String formatQueryException(Live live, QueryException qe) {
-    String detail = AgentCatalog.safeDetail(live, qe.detail());
-    return switch (qe.failure()) {
-      case CONNECTION_LOST, ABORTED -> "The connection was lost.";
-      case CANCELLED -> "The statement was cancelled.";
-      case ACCESS_DENIED -> detail.isEmpty() ? "Access denied." : detail;
-      case NOT_FOUND -> detail.isEmpty() ? "Object not found." : detail;
-      case CLAUSE_REFUSED, COLUMNS_CHANGED, OTHER ->
-        detail.isEmpty() ? "Execution failed." : detail;
-    };
-  }
-
-  private static String blankToNull(String value) {
-    return value == null || value.isEmpty() ? null : value;
   }
 
   private static void notifyBool(Consumer<Boolean> cb, boolean value) {

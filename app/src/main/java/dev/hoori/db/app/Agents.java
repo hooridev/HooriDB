@@ -4,7 +4,6 @@ import com.rethinkj.ui.El;
 import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Callout;
-import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Rail;
 import com.rethinkj.ui.kit.StatusBar;
 import com.rethinkj.ui.kit.Symbol;
@@ -12,7 +11,6 @@ import com.rethinkj.ui.kit.Toasts;
 import dev.hoori.db.core.connection.AgentAccess;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Settings;
-import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.mcp.AgentExecute;
 import dev.hoori.db.core.mcp.AgentQuery;
@@ -30,7 +28,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -82,8 +79,6 @@ final class Agents implements Guard.Guarded {
       "HooriDB is pausing agent requests while a confirmation is pending. Try again.";
   private static final String UNKNOWN_SESSION = "Unknown or expired session.";
   static final int KEPT_REQUESTS = 50; // per agent session, for await_approval
-  static final int MAX_KEPT_ROW_RESULTS = 20; // per agent session, for read-only grid inspection
-  static final int MAX_ACTIONS = 200; // per agent session
   private static final String UNKNOWN_CONNECTION = "Unknown or unexposed connection.";
   private static final String READ_ONLY_CONNECTION =
       "This connection does not allow agent writes (set Agents to Read and write).";
@@ -92,15 +87,7 @@ final class Agents implements Guard.Guarded {
   private static final String REQUEST_CANCELLED = "Request cancelled by client.";
   private static final String REQUEST_EXPIRED =
       "Request expired after 10 minutes without approval.";
-  private static final String OUTCOME_FAILED = "Failed";
-  private static final String OUTCOME_CANCELLED = "Cancelled";
-  private static final String OUTCOME_EXPIRED = "Expired";
-  private static final String OUTCOME_REJECTED = "Rejected";
   private static final String OUTCOME_REVOKED = "Revoked";
-  private static final String OUTCOME_WITHDRAWN = "Withdrawn";
-  // Outcomes of requests whose statement never reached the server, which no repeat notice names.
-  private static final Set<String> UNSENT =
-      Set.of(OUTCOME_REJECTED, OUTCOME_EXPIRED, OUTCOME_WITHDRAWN, "Refused");
   private static final SecureRandom RANDOM = new SecureRandom();
   private static final HexFormat HEX = HexFormat.of();
 
@@ -121,69 +108,6 @@ final class Agents implements Guard.Guarded {
     COMMIT
   }
 
-  /** Rows sent to an agent, kept in memory for read-only grid inspection until the session ends. */
-  static final class ActionRows {
-    final List<Field> fields;
-    final List<List<Object>> rows;
-    final float[] widths;
-    final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
-    final DataGrid.Fit fit = new DataGrid.Fit();
-    final DataGrid.Find find = new DataGrid.Find();
-    Cells.Moments momentsShown; // as the grid last showed moments
-
-    ActionRows(List<Field> fields, List<List<Object>> rows) {
-      this.fields = List.copyOf(fields);
-      this.rows = List.copyOf(rows);
-      this.widths = new float[this.fields.size()];
-      Arrays.fill(this.widths, -1);
-    }
-  }
-
-  /** One completed action in an agent session's history (passwords already masked). */
-  static final class Action {
-    final int number;
-    final UUID connectionId;
-    final String database;
-    final String tool;
-    final String statement;
-    final String outcome;
-    final int rowCount; // -1 when not a row result
-    final long affectedRows; // -1 when not an affected-row count
-    final boolean truncated;
-    final Duration duration;
-    final Instant at;
-    ActionRows rowsData; // kept for the last 20 row-returning actions; null when evicted or none
-    String warnings; // the server's warnings of a statement that ran, one a line, or null
-    boolean autoApproved; // approved by the connection's YOLO, without asking
-
-    Action(
-        int number,
-        UUID connectionId,
-        String database,
-        String tool,
-        String statement,
-        String outcome,
-        int rowCount,
-        long affectedRows,
-        boolean truncated,
-        Duration duration,
-        Instant at,
-        ActionRows rowsData) {
-      this.number = number;
-      this.connectionId = connectionId;
-      this.database = database;
-      this.tool = tool;
-      this.statement = statement;
-      this.outcome = outcome;
-      this.rowCount = rowCount;
-      this.affectedRows = affectedRows;
-      this.truncated = truncated;
-      this.duration = duration;
-      this.at = at;
-      this.rowsData = rowsData;
-    }
-  }
-
   /** One open agent session, independent of the MCP transport revision. */
   static final class AgentSession {
     final int number;
@@ -201,9 +125,7 @@ final class Agents implements Guard.Guarded {
     final Set<UUID> readGrants = new LinkedHashSet<>();
     final Map<AgentQueries.LaneKey, CatalogTree.Session> readLanes = new LinkedHashMap<>();
     final Map<UUID, AgentWrites.WriteSession> writes = new LinkedHashMap<>();
-    final List<Action> actions = new ArrayList<>();
-    int actionSeq;
-    Integer openedAction; // action number whose read-only rows grid is currently open, or null
+    final AgentHistory history = new AgentHistory();
     AgentRequest activeRequest;
     // Its last requests, for await_approval; older outcomes are let go, so memory stays bounded.
     // Unfinished ones stay addressable, and one waiting at the head does not stop the trimming.
@@ -264,54 +186,6 @@ final class Agents implements Guard.Guarded {
         }
       }
       return n;
-    }
-
-    void addAction(Action action) {
-      actions.add(action);
-      if (action.rowsData != null) {
-        trimRowResults();
-      }
-      while (actions.size() > MAX_ACTIONS) {
-        var dropped = actions.removeFirst();
-        if (openedAction != null && openedAction == dropped.number) {
-          openedAction = null;
-        }
-      }
-    }
-
-    private void trimRowResults() {
-      int kept = 0;
-      for (int i = actions.size() - 1; i >= 0; i--) {
-        var each = actions.get(i);
-        if (each.rowsData != null) {
-          kept++;
-          if (kept > MAX_KEPT_ROW_RESULTS) {
-            each.rowsData = null;
-            if (openedAction != null && openedAction == each.number) {
-              openedAction = null;
-            }
-          }
-        }
-      }
-    }
-
-    /** The most recent matching query or execute action with the same connection, db, and SQL. */
-    Action lastMatchingAction(
-        String tool, UUID connectionId, String database, String maskedStatement) {
-      if (maskedStatement == null) {
-        return null;
-      }
-      for (int i = actions.size() - 1; i >= 0; i--) {
-        var each = actions.get(i);
-        if (tool.equals(each.tool)
-            && connectionId.equals(each.connectionId)
-            && Objects.equals(database, each.database)
-            && maskedStatement.equals(each.statement)
-            && !UNSENT.contains(each.outcome)) {
-          return each;
-        }
-      }
-      return null;
     }
   }
 
@@ -942,14 +816,14 @@ final class Agents implements Guard.Guarded {
     for (var req : List.copyOf(waiting)) {
       if (scope == null || scope.contains(req.connectionId)) {
         waiting.remove(req);
-        recordAction(s, req, OUTCOME_WITHDRAWN, -1, -1, false, Duration.ZERO, null);
+        recordAction(s, req, AgentHistory.WITHDRAWN, Duration.ZERO);
         finishRequest(s, req, McpTools.ToolResult.error(reason));
       }
     }
     for (var req : List.copyOf(connecting)) {
       if (scope == null || scope.contains(req.connectionId)) {
         connecting.remove(req);
-        recordAction(s, req, OUTCOME_WITHDRAWN, -1, -1, false, Duration.ZERO, null);
+        recordAction(s, req, AgentHistory.WITHDRAWN, Duration.ZERO);
         finishRequest(s, req, McpTools.ToolResult.error(reason));
       }
     }
@@ -969,7 +843,7 @@ final class Agents implements Guard.Guarded {
     for (var req : List.copyOf(waiting)) {
       if (!now.isBefore(req.expiresAt)) {
         waiting.remove(req);
-        recordAction(req, OUTCOME_EXPIRED, -1, -1, false, Duration.ZERO, null);
+        recordAction(null, req, AgentHistory.EXPIRED, Duration.ZERO);
         finishRequest(null, req, McpTools.ToolResult.error(REQUEST_EXPIRED));
       }
     }
@@ -1119,7 +993,7 @@ final class Agents implements Guard.Guarded {
         && active.kind != RequestKind.EXECUTE
         && active.kind != RequestKind.COMMIT) {
       if (active.state == RequestState.RUNNING) { // it was sent: the tab keeps its end
-        recordAction(s, active, OUTCOME_REVOKED, -1, -1, false, elapsed(active), null);
+        recordAction(s, active, OUTCOME_REVOKED, elapsed(active));
       }
       cancelRunningRead(active);
       finishRequest(s, active, McpTools.ToolResult.error(reason));
@@ -1199,7 +1073,7 @@ final class Agents implements Guard.Guarded {
     for (var req : List.copyOf(connecting)) {
       if (connectionId.equals(req.connectionId)) {
         connecting.remove(req);
-        recordAction(s, req, OUTCOME_FAILED, -1, -1, false, Duration.ZERO, null);
+        recordAction(s, req, AgentHistory.FAILED, Duration.ZERO);
         finishRequest(s, req, McpTools.ToolResult.error(connectFailureMessage(s, connectionId)));
       }
     }
@@ -1991,14 +1865,14 @@ final class Agents implements Guard.Guarded {
     for (var req : List.copyOf(waiting)) {
       if (req.session == session && connectionId.equals(req.connectionId)) {
         waiting.remove(req);
-        recordAction(s, req, OUTCOME_WITHDRAWN, -1, -1, false, Duration.ZERO, null);
+        recordAction(s, req, AgentHistory.WITHDRAWN, Duration.ZERO);
         finishRequest(s, req, McpTools.ToolResult.error(reason));
       }
     }
     for (var req : List.copyOf(connecting)) {
       if (req.session == session && connectionId.equals(req.connectionId)) {
         connecting.remove(req);
-        recordAction(s, req, OUTCOME_WITHDRAWN, -1, -1, false, Duration.ZERO, null);
+        recordAction(s, req, AgentHistory.WITHDRAWN, Duration.ZERO);
         finishRequest(s, req, McpTools.ToolResult.error(reason));
       }
     }
@@ -2063,19 +1937,9 @@ final class Agents implements Guard.Guarded {
       String statement,
       String outcome,
       Duration duration) {
-    session.addAction(new Action(
-        ++session.actionSeq,
-        connectionId,
-        database,
-        tool,
-        statement,
-        outcome,
-        -1,
-        -1,
-        false,
-        duration == null ? Duration.ZERO : duration,
-        clock.instant(),
-        null));
+    var target = new AgentHistory.Target(connectionId, database, tool, statement);
+    session.history.add(
+        target, new AgentHistory.Summary(outcome, duration), clock.instant(), false, null);
   }
 
   private Submitted submitCatalogRequest(
@@ -2321,7 +2185,7 @@ final class Agents implements Guard.Guarded {
     }
     var live = s.catalog.live(req.connectionId);
     if (live == null || CatalogTree.ended(live.phase)) {
-      recordAction(s, req, OUTCOME_FAILED, -1, -1, false, Duration.ZERO, null);
+      recordAction(s, req, AgentHistory.FAILED, Duration.ZERO);
       finishRequest(s, req, McpTools.ToolResult.error(connectFailureMessage(s, req.connectionId)));
       return;
     }
@@ -2403,7 +2267,7 @@ final class Agents implements Guard.Guarded {
     String reason = req.rejectReason == null ? "" : req.rejectReason.strip();
     String msg =
         reason.isEmpty() ? "Request rejected by user." : "Request rejected by user: " + reason;
-    recordAction(s, req, OUTCOME_REJECTED, -1, -1, false, Duration.ZERO, null);
+    recordAction(s, req, AgentHistory.REJECTED, Duration.ZERO);
     finishRequest(s, req, McpTools.ToolResult.error(msg));
   }
 
@@ -2421,8 +2285,7 @@ final class Agents implements Guard.Guarded {
     req.runningRead = AgentCatalog.run(s, req.connectionId, req.operation, result -> {
       if (req.state == RequestState.RUNNING) {
         var duration = elapsed(req);
-        recordAction(
-            s, req, result.isError() ? OUTCOME_FAILED : "OK", -1, -1, false, duration, null);
+        recordAction(s, req, result.isError() ? AgentHistory.FAILED : "OK", duration);
         finishRequest(s, req, result);
       }
     });
@@ -2441,18 +2304,7 @@ final class Agents implements Guard.Guarded {
         req.maxRows,
         run -> {
           if (req.state == RequestState.RUNNING) {
-            ActionRows rowsData = run.fields() == null || run.fields().isEmpty()
-                ? null
-                : new ActionRows(run.fields(), run.rows());
-            recordAction(
-                s,
-                req,
-                run.outcomeLabel(),
-                run.rowCount(),
-                -1,
-                run.truncated(),
-                run.duration(),
-                rowsData);
+            recordAction(s, req, run.summary(), run.rows());
             finishRequest(s, req, run.result());
           }
         });
@@ -2476,14 +2328,14 @@ final class Agents implements Guard.Guarded {
     scheduleExecuteTimeout(s, req);
   }
 
-  private void executeDone(State s, AgentRequest req, AgentWrites.ExecuteRun run) {
+  private void executeDone(State s, AgentRequest req, AgentRun run) {
     // A MongoDB write the server answered as its deadline passed keeps that answer: a success, or a
     // failure that counts what it changed before.
     boolean acknowledged =
-        req.parsed != null && (!run.result().isError() || run.affectedRows() >= 0);
+        req.parsed != null && (!run.result().isError() || run.summary().affectedRows() >= 0);
     if (req.timedOut && !acknowledged) {
       long seconds = Math.max(1L, queryTimeout.toSeconds());
-      recordAction(s, req, "Timed out", -1, -1, false, queryTimeout, null);
+      recordAction(s, req, "Timed out", queryTimeout);
       // A loss that came with the timeout is not hidden behind it.
       String loss = run.loss() == null ? "" : " " + run.loss();
       // A MongoDB write takes effect by itself, so one stopped at its deadline may have; SQL's
@@ -2498,28 +2350,14 @@ final class Agents implements Guard.Guarded {
               "Statement timed out after " + seconds + " seconds." + effect + loss));
       return;
     }
-    ActionRows rowsData = run.fields() == null || run.fields().isEmpty()
-        ? null
-        : new ActionRows(run.fields(), run.rows());
-    var action = recordAction(
-        s,
-        req,
-        run.outcomeLabel(),
-        run.rowCount(),
-        run.affectedRows(),
-        run.truncated(),
-        run.duration(),
-        rowsData);
-    if (action != null) {
-      action.warnings = run.warnings();
-    }
+    recordAction(s, req, run.summary(), run.rows());
     finishRequest(s, req, run.result());
   }
 
   private void startCommitRun(State s, AgentRequest req, AgentWrites.WriteSession ws) {
     AgentWrites.commit(s, ws, req.commitStatements.size(), endRun -> {
       if (req.state == RequestState.RUNNING) {
-        recordAction(s, req, endRun.outcomeLabel(), -1, -1, false, endRun.duration(), null);
+        recordAction(s, req, endRun.outcomeLabel(), endRun.duration());
         finishRequest(s, req, endRun.result());
       }
     });
@@ -2536,7 +2374,7 @@ final class Agents implements Guard.Guarded {
       var stillRunning = session.requests.get(number);
       if (stillRunning != null && stillRunning.state == RequestState.RUNNING) {
         stopRunning(s, stillRunning);
-        recordAction(s, stillRunning, "Timed out", -1, -1, false, queryTimeout, null);
+        recordAction(s, stillRunning, "Timed out", queryTimeout);
         finishRequest(
             s,
             stillRunning,
@@ -2571,28 +2409,14 @@ final class Agents implements Guard.Guarded {
     return delta.isNegative() ? Duration.ZERO : delta;
   }
 
-  private void recordAction(
-      AgentRequest req,
-      String outcome,
-      int rowCount,
-      long affectedRows,
-      boolean truncated,
-      Duration duration,
-      ActionRows rowsData) {
-    recordAction(null, req, outcome, rowCount, affectedRows, truncated, duration, rowsData);
+  private void recordAction(State s, AgentRequest req, String outcome, Duration duration) {
+    recordAction(s, req, new AgentHistory.Summary(outcome, duration), null);
   }
 
-  private Action recordAction(
-      State s,
-      AgentRequest req,
-      String outcome,
-      int rowCount,
-      long affectedRows,
-      boolean truncated,
-      Duration duration,
-      ActionRows rowsData) {
+  private void recordAction(
+      State s, AgentRequest req, AgentHistory.Summary summary, AgentHistory.Grid rows) {
     if (!sessions.contains(req.session)) {
-      return null;
+      return;
     }
     String tool = switch (req.kind) {
       case QUERY -> McpProtocol.TOOL_QUERY;
@@ -2608,22 +2432,8 @@ final class Agents implements Guard.Guarded {
       case COMMIT -> AgentExecute.COMMIT_SQL;
       case USE_CONNECTION, CATALOG -> AgentsTab.operationTarget(req.operation);
     };
-    var action = new Action(
-        ++req.session.actionSeq,
-        req.connectionId,
-        req.targetDatabase(),
-        tool,
-        stmt,
-        outcome,
-        rowCount,
-        affectedRows,
-        truncated,
-        duration == null ? Duration.ZERO : duration,
-        clock.instant(),
-        rowsData);
-    action.autoApproved = req.autoApproved;
-    req.session.addAction(action);
-    return action;
+    var target = new AgentHistory.Target(req.connectionId, req.targetDatabase(), tool, stmt);
+    req.session.history.add(target, summary, clock.instant(), req.autoApproved, rows);
   }
 
   private static String maskedSql(State s, AgentRequest req) {
@@ -2708,7 +2518,7 @@ final class Agents implements Guard.Guarded {
           return;
         }
         stopRunning(s, active);
-        recordAction(s, active, OUTCOME_CANCELLED, -1, -1, false, elapsed(active), null);
+        recordAction(s, active, AgentHistory.CANCELLED, elapsed(active));
         finishRequest(s, active, McpTools.ToolResult.error(REQUEST_CANCELLED));
         return;
       }
@@ -2721,7 +2531,7 @@ final class Agents implements Guard.Guarded {
       if (transportSessionId.equals(req.transportSessionId)
           && requestId.equals(req.transportRequestId)) {
         list.remove(req);
-        recordAction(s, req, OUTCOME_CANCELLED, -1, -1, false, elapsed(req), null);
+        recordAction(s, req, AgentHistory.CANCELLED, elapsed(req));
         finishRequest(s, req, McpTools.ToolResult.error(REQUEST_CANCELLED));
         return true;
       }
@@ -2764,8 +2574,7 @@ final class Agents implements Guard.Guarded {
     for (var ws : writeSessions) {
       AgentWrites.rollBackAndClose(s, ws, null);
     }
-    session.actions.clear();
-    session.openedAction = null;
+    session.history.clear();
     session.requests.clear(); // its timers still hold the session for a while, not its outcomes
   }
 
@@ -2843,7 +2652,7 @@ final class Agents implements Guard.Guarded {
     s.app.after(REQUEST_EXPIRY.toSeconds(), () -> {
       var live = session.requests.get(number);
       if (live != null && live.state == RequestState.WAITING && waiting.remove(live)) {
-        recordAction(s, live, OUTCOME_EXPIRED, -1, -1, false, Duration.ZERO, null);
+        recordAction(s, live, AgentHistory.EXPIRED, Duration.ZERO);
         finishRequest(s, live, McpTools.ToolResult.error(REQUEST_EXPIRED));
       }
     });

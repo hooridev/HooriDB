@@ -532,16 +532,17 @@ final class AgentsTab implements Tab {
   }
 
   private static void addRepeatNotice(El body, State s, Agents.AgentRequest req, String tool) {
-    var prior = req.session.lastMatchingAction(
-        tool, req.connectionId, req.targetDatabase(), req.maskedStatement);
+    var prior = req.session.history.previous(
+        new AgentHistory.Target(req.connectionId, req.targetDatabase(), tool, req.maskedStatement));
     if (prior != null) {
-      String at = TIME.text(LocalTime.ofInstant(prior.at, s.zone));
+      String at = TIME.text(LocalTime.ofInstant(prior.at(), s.zone));
       body.child(Callout.callout(
               Callout.Kind.INFO,
               "Repeated statement",
               Callout.options()
                   .variant(Callout.Variant.NEUTRAL)
-                  .text("Same statement ran at " + at + " (" + outcomeSummary(prior) + ")."))
+                  .text("Same statement ran at " + at + " (" + outcomeSummary(prior.summary())
+                      + ")."))
           .key("repeat-notice-" + req.number));
     }
   }
@@ -619,7 +620,7 @@ final class AgentsTab implements Tab {
         .child(header)
         .child(sessionConnections(s, session, t))
         .child(sessionTransactions(s, session, t, modal));
-    if (!session.actions.isEmpty()) {
+    if (!session.history.actions().isEmpty()) {
       body.child(Divider.divider()).child(sessionActions(s, session, t, modal));
     }
     return Card.card(Card.Variant.OUTLINED, body).wFull().key("agent-session-" + session.number);
@@ -744,18 +745,17 @@ final class AgentsTab implements Tab {
 
   private static El sessionActions(State s, Agents.AgentSession session, Theme t, boolean modal) {
     var list = col().wFull().gap(t.space().xs());
-    list.child(label(Label.Variant.SMALL, "Actions (" + session.actions.size() + ")"));
-    // Show newest actions first so recent queries and results are visible immediately.
-    for (int i = session.actions.size() - 1; i >= 0; i--) {
-      var action = session.actions.get(i);
-      boolean opened = session.openedAction != null && session.openedAction == action.number;
+    var actions = session.history.actions();
+    list.child(label(Label.Variant.SMALL, "Actions (" + actions.size() + ")"));
+    for (var action : actions.reversed()) {
+      boolean opened = session.history.opened(action);
       list.child(actionRow(s, session, action, opened, t, modal));
-      if (action.warnings != null) {
-        list.child(label(Label.Variant.SMALL, action.warnings)
+      if (action.summary().warnings() != null) {
+        list.child(label(Label.Variant.SMALL, action.summary().warnings())
             .wrapText()
-            .key("agent-action-warnings-" + session.number + "-" + action.number));
+            .key("agent-action-warnings-" + session.number + "-" + action.number()));
       }
-      if (opened && action.rowsData != null) {
+      if (opened) {
         list.child(actionGrid(s, session, action, t));
       }
     }
@@ -765,36 +765,36 @@ final class AgentsTab implements Tab {
   private static El actionRow(
       State s,
       Agents.AgentSession session,
-      Agents.Action action,
+      AgentHistory.Action action,
       boolean opened,
       Theme t,
       boolean modal) {
-    String time = TIME.text(LocalTime.ofInstant(action.at, s.zone));
-    String brief = ConsoleTab.brief(action.statement);
+    String time = TIME.text(LocalTime.ofInstant(action.at(), s.zone));
+    String brief = ConsoleTab.brief(action.target().statement());
+    var result = action.summary();
     String rowsText = null;
-    if (action.rowCount >= 0) {
-      String cut = action.truncated ? " (truncated)" : "";
-      rowsText = ConsoleTab.rows(action.rowCount) + cut + " ·";
-    } else if (action.affectedRows >= 0) {
-      rowsText = ConsoleTab.rows(action.affectedRows) + " changed ·";
+    if (result.rowCount() >= 0) {
+      String cut = result.truncated() ? " (truncated)" : "";
+      rowsText = ConsoleTab.rows(result.rowCount()) + cut + " ·";
+    } else if (result.affectedRows() >= 0) {
+      rowsText = ConsoleTab.rows(result.affectedRows()) + " changed ·";
     }
-    String took = Format.DURATION.text(action.duration);
+    String took = Format.DURATION.text(result.duration());
     El toggle = null;
-    if (action.rowsData != null) {
-      Integer shown = opened ? null : action.number;
-      Runnable flip = modal ? null : () -> session.openedAction = shown;
+    if (session.history.rows(action) != null) {
+      Runnable flip = modal ? null : () -> session.history.toggle(action);
       toggle = button(SECONDARY, opened ? "Hide rows" : "View rows", flip)
-          .key("action-rows-" + session.number + "-" + action.number);
+          .key("action-rows-" + session.number + "-" + action.number());
     }
 
     return row()
         .wFull()
         .gap(t.space().s())
         .align(Style.Align.CENTER)
-        .key("agent-action-" + session.number + "-" + action.number)
+        .key("agent-action-" + session.number + "-" + action.number())
         .child(label(Label.Variant.SMALL, time).font(t.type().mono().font().get()))
-        .child(Badge.badge(Badge.Kind.NEUTRAL, action.tool))
-        .child(action.autoApproved ? Badge.badge(Badge.Kind.DANGER, YOLO) : null)
+        .child(Badge.badge(Badge.Kind.NEUTRAL, action.target().tool()))
+        .child(action.autoApproved() ? Badge.badge(Badge.Kind.DANGER, YOLO) : null)
         .child(label(Label.Variant.SMALL, brief)
             .font(t.type().mono().font().get())
             .grow(1)
@@ -802,24 +802,24 @@ final class AgentsTab implements Tab {
             .ellipsis())
         .child(rowsText == null ? null : label(Label.Variant.SMALL, rowsText))
         .child(label(Label.Variant.SMALL, took))
-        .child(Badge.badge(outcomeBadgeKind(action.outcome), action.outcome))
+        .child(Badge.badge(outcomeBadgeKind(result.outcome()), result.outcome()))
         .child(toggle);
   }
 
   private static El actionGrid(
-      State s, Agents.AgentSession session, Agents.Action action, Theme t) {
-    var data = action.rowsData;
+      State s, Agents.AgentSession session, AgentHistory.Action action, Theme t) {
+    var data = session.history.rows(action);
     String title = "Rows sent to agent · "
         + ConsoleTab.rows(data.rows.size())
-        + (action.truncated ? " (truncated)" : "");
+        + (action.summary().truncated() ? " (truncated)" : "");
     El bar = row()
         .wFull()
         .align(Style.Align.CENTER)
         .child(label(Label.Variant.SMALL, title).ellipsis())
         .child(Card.spacer())
-        .child(Button.close(() -> session.openedAction = null)
+        .child(Button.close(session.history::closeRows)
             .label("Close rows")
-            .key("close-action-rows-" + session.number + "-" + action.number));
+            .key("close-action-rows-" + session.number + "-" + action.number()));
 
     El body;
     if (data.fields.isEmpty()) {
@@ -848,8 +848,8 @@ final class AgentsTab implements Tab {
           .nullText(Cells.nullText(s.settings.copyNull()));
       float height = Math.clamp(data.rows.size() + 2L, 4, 10) * t.size().control();
       body = DataGrid.dataGrid(columns, data.rows.size(), options)
-          .key("agent-action-grid-" + session.number + "-" + action.number)
-          .label("Rows of action " + action.number)
+          .key("agent-action-grid-" + session.number + "-" + action.number())
+          .label("Rows of action " + action.number())
           .wFull()
           .h(height);
     }
@@ -862,7 +862,7 @@ final class AgentsTab implements Tab {
                 .child(Divider.divider())
                 .child(body))
         .wFull()
-        .key("agent-action-rows-panel-" + session.number + "-" + action.number);
+        .key("agent-action-rows-panel-" + session.number + "-" + action.number());
   }
 
   private static Badge.Kind outcomeBadgeKind(String outcome) {
@@ -877,14 +877,14 @@ final class AgentsTab implements Tab {
     };
   }
 
-  private static String outcomeSummary(Agents.Action action) {
-    if (action.rowCount >= 0) {
-      return action.outcome + ", " + ConsoleTab.rows(action.rowCount);
+  private static String outcomeSummary(AgentHistory.Summary result) {
+    if (result.rowCount() >= 0) {
+      return result.outcome() + ", " + ConsoleTab.rows(result.rowCount());
     }
-    if (action.affectedRows >= 0) {
-      return action.outcome + ", " + ConsoleTab.rows(action.affectedRows) + " changed";
+    if (result.affectedRows() >= 0) {
+      return result.outcome() + ", " + ConsoleTab.rows(result.affectedRows()) + " changed";
     }
-    return action.outcome;
+    return result.outcome();
   }
 
   private static String summary(State s) {
