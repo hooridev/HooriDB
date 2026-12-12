@@ -53,7 +53,8 @@ HooriDB is in early development. The list below covers what it cannot do yet.
 ## Import and export
 
 - [Import and export](/docs/features/import-export) handle tables and views of PostgreSQL, MySQL, MariaDB, SQLite and H2 only, not MongoDB collections, and not a console's query.
-- Export writes CSV, TSV and JSON, one file per table. Import reads CSV and TSV into a table that exists. A table's rows go to SQL `INSERT`s only with a database's or schema's [Export to SQL](#export-to-sql); there is no XML or `xlsx` format, no table created from a file, no update of rows by their key, and no saved settings to run again.
+- Export writes CSV, TSV and JSON, one file per table. To write SQL `INSERT` statements to a file, use [Export to SQL](#export-to-sql) on a supported database or schema. A table tab can [copy its loaded rows](/docs/features/table-data#copy-and-summarize-cells) as SQL `INSERT` statements to the clipboard.
+- Import reads CSV and TSV into an existing table. It cannot create tables, update rows by key or save a configuration for another run. XML and `xlsx` files are unsupported.
 - With several tables checked, every column is exported, in the table's order.
 - An export reads the table's columns as its tab does, so it needs the privilege to read every column, also where you choose only some.
 - CSV and TSV files hold the values as they are. A spreadsheet app may take a text that starts with `=`, `+`, `-` or `@` for a formula; there is no option that neutralizes such values.

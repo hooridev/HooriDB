@@ -1,135 +1,141 @@
 ---
 title: Table data
-description: Look at and edit a table's rows in the grid, page through them, and read a value whole in the value panel.
+description: Browse a table, filter rows, follow foreign keys and review changes before writing them to the database.
 ---
 
-Opening a table or view displays its rows in a data grid. If the same table is already open in a tab (even in another window), HooriDB switches to that tab instead of opening a second copy. A MongoDB collection opens the same way, with its documents shown as a grid, JSON, or a tree; see [MongoDB](/docs/features/mongodb#look-at-a-collections-documents).
+Open a table or view in **Workspace** to see its rows. If you already have the table open, HooriDB brings its tab forward, even in another window. For a MongoDB collection you can switch between [Grid, JSON and Tree](/docs/features/mongodb#look-at-a-collections-documents).
 
 <Shot
   name="table"
-  alt="The customers table open in the data grid showing row numbers, column headers with types, row count, and paging buttons"
+  alt="The customers table with column names, data types, row numbers and paging controls"
 />
 
 ## Read and page through rows
 
-HooriDB reads rows in pages as you scroll. Each page is a separate read, so rows may move if another client changes the table while you browse.
+Scroll to load more rows. Each page is a separate read. Rows can move, repeat or disappear between reads when someone else changes the table. Choose **Refresh** in the toolbar or the grid's context menu to read the columns and rows again.
 
-- Press **Refresh** in the toolbar (or right-click the grid and choose **Refresh**) to reload the table and its columns.
-- HooriDB fits columns to their names and first values, then shows types where space permits. Hover over a shortened header or press `Alt+ArrowUp` in a cell to see the full name and type. A refresh keeps the widths until the columns change.
-- Selecting a cell highlights its row and column so you can follow a value to its header.
-- Drag a column divider in the header to resize a column, or double-click it to fit the column to its rows.
-- Select cells or rows and press `Ctrl+C` (or `Ctrl+Insert`) to copy them, or right-click the grid and choose **Copy** or **Copy with headers**. You can copy up to 100,000 selected cells at once from rows that are already loaded.
-
-The tab toolbar shows the table's path (`database.schema.table` or `database.table`), the connection name, **Count rows**, and **Refresh**.
-
-### Keep a table layout
-
-Drag a header to move a column. Right-click a header and open **Column layout** to hide a column, freeze columns or fit their widths. A header without sorting or filtering shows these commands directly. Use **Columns** to show hidden columns or change their order.
-
-HooriDB remembers column order, visibility, widths and frozen columns on this computer when you reopen the table. Each connection and table has its own layout. If the column names or their order in the database change, the new structure starts with a fresh layout. Choose **Reset table layout** in the toolbar or **More** to show all columns in their original order, unfreeze them and fit their widths again.
-
-The local UI file keeps the 32 most recently adjusted layouts for tables with up to 512 columns. Layouts contain no row values or filter text.
+Use the path above the grid to check the database, schema and table. If the list of tables is available, open the menu next to the schema or database to switch tables. In a narrow window, look under **More** for actions that do not fit.
 
 ### Row count and paging controls
 
-The bottom status bar of a table tab shows:
+The lower left shows how many rows HooriDB has found.
 
-- On the left: the row count. For tables estimated below 100,000 rows, HooriDB counts the exact total automatically. For larger tables, it shows the server's estimate (`About … rows, as the server estimates`), or `At least …` where the server gives no estimate. Press **Count rows** to run an exact count, or press **Stop counting** to cancel it while it runs. While a count runs, the line starts with `Counting…`, and after a count failed with `Count failed`, whose reason shows when you hover it.
-- On the right: how long the last page read took, which rows are currently visible (for example, `Rows 5,001–5,024`), four paging buttons, and the **Value** panel toggle. In a narrow tab, the texts on the right are shortened first, so that the row count keeps at least half of the status bar.
+- **About** indicates a server estimate. For an unfiltered table with an estimate below 100,000 rows, HooriDB requests an exact count automatically.
+- **At least** gives a lower bound. It can grow as more pages arrive.
+- **Counting…** means a count is in progress. If you see **Count failed**, hover over the message for details. You can usually keep browsing.
+- A number without either qualifier is the exact count at the last read or count.
 
-Use the four paging buttons to move the view without changing your selection:
+The controls at the bottom move the view and keep your selection. **First page** and **Last page** jump to the beginning and end. **Previous page** and **Next page** move by one screen. When only a lower bound is known, **Last page** counts first. Scroll or select another cell while it counts to cancel the jump.
 
-- **First page** (up arrow): jump to the start of the table.
-- **Previous page** (up chevron): scroll up by one screen of rows.
-- **Next page** (down chevron): scroll down by one screen of rows.
-- **Last page** (down arrow): jump to the known end of the table.
+### Keep a table layout
+
+HooriDB fits columns to their names and first values. Hover over a shortened heading or press `Alt+ArrowUp` in a cell to read its column name and type.
+
+- Drag a header to move a column. Drag a divider to resize it, or double-click the divider to fit the contents.
+- Right-click a header to hide or freeze columns. Look under **Column layout** if the header also offers sorting or filtering. Open **Columns** to show hidden columns or adjust their order.
+- Choose **Reset table layout** to show all columns in their original order, unfreeze them and fit their widths.
+
+HooriDB remembers the 32 most recently adjusted layouts on this computer, separately for each connection and table. It saves layouts for tables with up to 512 columns. If the database column names or their order change, the layout starts fresh. A saved layout contains no row values or filter text.
+
+### Copy and summarize cells
+
+Select cells or rows and press `Ctrl+C` or `Ctrl+Insert`. The context menu also offers **Copy with headers**. You can copy up to 100,000 selected cells from loaded rows. Set **Copy NULL as** under **Settings… > Databases** to choose how `NULL` appears on the clipboard.
+
+When your selection contains at least two numeric values, the status line shows a summary. It uses loaded rows and includes staged edits. Select up to 10,000 cells to see the summary.
+
+The **Export** menu in an SQL table tab copies **all rows currently held in memory**, including columns you hid. Choose CSV, JSON, Markdown or SQL `INSERT`. These commands use the values read from the database, without pending edits. As you scroll, older pages can leave memory. To save the entire table, use [Export tables](/docs/features/import-export#export-tables).
+
+HooriDB refuses the clipboard export if any value is incomplete. Copying as SQL `INSERT` also requires that no value is binary or contains a NUL character.
 
 ## Filter and sort rows
 
-Above the grid, a table tab shows **WHERE** and **ORDER BY** fields on SQL connections (**Filter** and **Sort** on MongoDB collections), each with syntax highlighting and completion. Press `Enter` in either field to apply it.
+Enter a condition in **WHERE** and an order in **ORDER BY**. Omit the SQL keywords themselves. For example, enter `price > 20` and `price DESC`. On MongoDB, enter shell documents in **Filter** and **Sort**. Press `Enter` in either field to apply both. Press `Ctrl+Space` for suggestions.
 
-In a narrow tab, the fields stack vertically. In an SQL tab, choose **Hide filters** in the toolbar to give the grid more room when both fields are empty. **Show filters** brings them back. Sorting or filtering from a column header also brings them back. The fields stay visible while you have a draft or an applied clause.
+In an SQL table, **Hide filters** frees up space when both fields are empty. **Show filters** brings them back. Sorting or filtering from a header also shows the fields.
 
-Press **Conditions…** beside **WHERE** (or **Filter**) to build conditions visually with `AND` / `OR`, nested groups, `Not equal`, ranges (`At least`, `At most`, `Between`), text matching (`Contains`, `Starts with`), `Is NULL` / `Is not NULL`, and on MongoDB `Exists` / `Does not exist` and nested subdocument paths such as `address.city` (sampled from the collection's documents in the background). Pressing **Apply** translates the active conditions in the server's dialect, writes them into **WHERE** or **Filter** (joined with `AND` to any hand-written text), and applies them after asking if there are uncommitted edits. Where both can express the same flat `AND` filter with one condition per filterable column, the builder and the header filter chips stay in sync.
+### Use a column header
 
-You can also filter and sort directly from the column headers:
+- Click a header to cycle through ascending, descending and unsorted. Use `Shift+click` to add another sort column.
+- Click the funnel or press `Alt+ArrowDown` in a cell. Choose an operator and enter a value. Text offers options such as **Contains** and **Starts with**. For a range, you can leave one end of **Between** empty.
+- Remove individual filter chips above the grid or choose **Clear all**. HooriDB keeps any condition you typed before adding the filters.
 
-- **Sort:** Click a column header to sort ascending, descending, or off; `Shift+click` adds a secondary sort column. The generated clause is written into **ORDER BY** (or **Sort**) and applied.
-- **Filter:** Click the funnel icon in a column header (or press `Alt+ArrowDown` on a cell in that column) to open the filter popover. The offered operators match the column's type: text matching (`Contains`, `Starts with` and `Equals` whatever the case, `Equals exactly` with it, `Matches regular expression`), ranges (`Between`, with either bound optional) and `Equals` for numbers, dates, and times, `One of` checkboxes for booleans, and `Is NULL` / `Is not NULL`. Applying writes the condition into **WHERE** (in the server's SQL dialect) or **Filter** (as a MongoDB shell document with values typed by the field's sampled type: numbers, dates, `ObjectId`, booleans) and runs it, asking first if there are uncommitted edits.
-- **Chips and hand-written clauses:** Active header filters appear as chips above the grid so you can remove individual conditions or **Clear all**. If the clause field already holds hand-written text, header filters are joined to it with `AND` (`(…) AND …` in SQL, `{ $and: [ … ] }` in MongoDB), and clearing all header filters leaves your hand-written text applied alone. Editing **WHERE** or **Filter** by hand removes the header filter marks and chips and keeps your text; a header filter set then is joined to what you wrote.
-- **Unsupported columns:** SQL `JSON` and `OTHER` columns, and MongoDB fields whose names contain `.` or start with `$`, do not offer header sorting or header filtering. SQL binary columns, which show as hex, offer no header filter.
+Header filters are combined with your text using `AND`. If you edit the resulting expression by hand, the chips disappear and the expression becomes your text. Check the expression before pressing `Enter` again.
+
+SQL JSON and other unrecognized types have no header sorting or filtering. Binary columns have no header filter. MongoDB fields with a dot in the name or a leading `$` also have no header sorting or filtering.
+
+### Build a condition
+
+Choose **Conditions…** beside **WHERE** or **Filter**. Combine conditions with `AND` and `OR`, nest groups, test for `NULL` or set ranges. MongoDB also offers existence checks and nested paths such as `address.city` from a sample of documents.
+
+**Apply** translates the conditions for the current database, combines them with your text and runs the filter. A simple `AND` group with one supported condition per column also appears as header filter chips. If applying a filter would discard pending edits, HooriDB asks first.
 
 ## Open in console
 
-Press **Open in console** in the tab toolbar to send a table's `SELECT` statement (including any applied `WHERE` and `ORDER BY` clauses) or a MongoDB collection's `db.getCollection(…).find(…)` statement (including any applied Filter and Sort) to a console on its database.
+Choose **Open in console** to review or change the query before running it. The statement includes the applied filter and sort. SQL tables produce a `SELECT` and MongoDB collections produce a `find(…)` command.
 
-By default, HooriDB reuses a console that is already open on the same connection and database, preferring one in the same window. It brings that console to the front and adds the statement at the end of its text, after a blank line and closed with a semicolon, with the caret after it; a statement left without a semicolon at the end is closed first. **Undo** takes the addition back. If no such console is open, a new one opens. To always open a new console instead, choose **Always a new console** for **Open in console** under **File > Settings… > Databases**.
+By default, HooriDB uses an open console on the same connection and database, preferring the current window. It appends the statement after a blank line and adds any needed terminator. **Undo** removes the addition. If there is no suitable console, HooriDB opens one.
+
+For a separate console each time, choose **Settings… > Databases > Open in console > Always a new console**.
 
 ## Follow foreign keys
 
 <Shot
   name="related-row"
-  alt="An order stays selected beside a preview of its customer, with actions to open the table or draft a JOIN"
+  alt="An order beside a preview of its customer, with actions to open the table or draft a JOIN"
 />
 
-Select a foreign key cell and press `Ctrl+Q` or choose **Preview related row** in the toolbar or the cell's context menu. Once HooriDB knows the table's foreign keys, you can also press the link icon inside the cell. If several keys apply, choose the relationship to follow.
+Select a foreign key cell and press `Ctrl+Q` or choose **Preview related row** in the toolbar or context menu. You can also use the link icon in the cell once HooriDB knows the keys. If several relationships apply, choose one.
 
-The referenced row opens beside the grid, or in its place in a narrow tab. Press `Esc` to return to the same cell. Moving to another cell closes the preview. HooriDB only reads a target when you request a preview. It fetches up to two matches so it can tell you when the first row is one of several.
+HooriDB reads up to two matches on request and tells you if there is more than one. The preview opens beside the grid or takes its place in a narrow tab. Press `Esc` to return to the same cell. Moving to another cell closes the preview.
 
-- **Open table** opens the referenced table filtered by the key.
-- **Draft JOIN** puts a query for the two tables into a console on the source database. It includes all columns of the foreign key and leaves out the selected row's values. Review the query and add any filters before running it.
+- **Open table** shows the referenced table filtered by the key.
+- **Draft JOIN** puts a query in a console on the source database. The join uses all columns in the key. Add your own row filters before running it.
 
-Right-click a cell or row number in an SQL table's grid to jump along its foreign keys:
+Right-click a cell or row number and use **Go to** to follow a key, or **Referenced by** to find rows that point to this row. A row number offers all relationships for the row. When reusing an open target tab, HooriDB keeps its sort order and asks before discarding edits.
 
-- **Go to ‹table›** (or a **Go to** submenu when the column belongs to more than one outgoing key): opens the referenced table filtered to the current row's key value(s).
-- **Referenced by ▸ ‹table› (‹columns› → ‹key columns›)**: opens a referencing table filtered to the rows that point at the current row.
-
-Composite keys filter on all of their columns joined with `AND`. An item is disabled when any needed value in the row is `NULL`, shortened (cut short), or has an uncommitted edit, and where its value is a `real` or `FLOAT`, a timestamp with a time zone, or text with a backslash, whose literal might not match. The items act on the cell the menu opened on, and on a row number they act on that row (**Go to** for every outgoing key of the table, and **Referenced by**). If the target table is already open in a tab (including a self-reference to the same table), HooriDB reuses that tab, keeps its applied `ORDER BY`, and asks first if it has uncommitted changes.
+For a composite key, all parts must be usable. A jump is unavailable if a needed value is `NULL`, incomplete or being edited. Some values also cannot be written as an exact filter, including single-precision floating-point numbers, timestamps with a time zone and text containing a backslash.
 
 ## How values are displayed
 
-- Numbers are displayed without thousands separators.
-- Dates and times use ISO 8601 format (`YYYY-MM-DD HH:MM:SS`).
-- `NULL` values appear in muted `NULL` text.
-- Binary values show the first 8 bytes in hex and the total byte length.
-- Timestamps with a time zone are shown and copied in your computer's local time zone, with the offset that applies at that moment (for example, `+02`).
-- Text and JSON values longer than 1,024 characters are shortened in the grid and marked with an icon whose tooltip shows the full size.
+- Numbers appear without thousands separators. Empty text and `NULL` are distinct.
+- Dates and times use forms such as `2026-11-13 14:30:05`.
+- For timestamps with a time zone, use **Settings… > Databases > Time zone of moments** and **Show moments in** to choose a time zone or the database's original offset. Hover over the value to see the alternative.
+- Binary cells show up to eight bytes in hexadecimal and the size.
+- Grid cells show up to 1,024 characters of text or JSON. Hover over the icon for the size when available.
 
 ## Inspect a cell in the value panel
 
-<Shot
-  name="value-panel"
-  alt="The products table with the value panel open on the right displaying formatted, syntax-colored jsonb data"
-/>
+<Shot name="value-panel" alt="A selected product with formatted JSON in the value panel" />
 
-1. Select any cell in the grid.
-2. Press `Shift+Enter`, or press the **Value** button at the bottom-right of the tab.
-3. Move the selection in the grid to inspect other cells; the panel updates automatically.
-4. Drag the divider between the grid and the panel to resize it.
-5. Press `Shift+Enter`, **Value**, or **Close** to close the panel.
+Select a cell and press `Shift+Enter` or choose **Value**. The read-only panel follows your selection. Drag the divider to resize it. Press `Shift+Enter` again or choose **Close** to return to the grid.
 
-What the value panel shows:
+Valid JSON appears formatted with syntax highlighting. For invalid JSON, the panel shows the original text and underlines the first syntax error.
 
-- The column name and server data type in its header, and the read-only cell value below.
-- For JSON columns (PostgreSQL `json` and `jsonb`, MySQL, MariaDB and H2 `json`), valid JSON is formatted and syntax-colored. Invalid JSON is shown as received with its first syntax error underlined.
-- If a text or JSON value was shortened to 1,024 characters in the grid, HooriDB reads the full value from the server by the row's primary key, or else by a unique key of `NOT NULL` columns, when you view it in the value panel. If the table has neither, or if reading the full value fails, the panel shows the shortened start and says so.
+If a table page contains only the start of a long text or JSON value, HooriDB tries to read the rest by primary key or a suitable unique key. If the row cannot be identified or the read fails, the panel explains why only the start is available.
 
 ## Edit, insert, and delete rows
 
+You can edit permanent tables on writable PostgreSQL, MySQL, MariaDB, SQLite and H2 connections. For collections, see [Edit, insert, copy and delete documents](/docs/features/mongodb#edit-insert-copy-and-delete-documents).
+
 <Shot
   name="review-edits"
-  alt="DML Preview showing the old and new status of two orders above their SQL updates"
+  alt="DML Preview with the old and new status of two orders and the generated SQL"
 />
 
-Before committing, check the connection and database at the top of **DML Preview**. A summary shows up to four value changes in statement order, including the original and new values for edits, the keys of deleted rows, and values supplied for new rows. The complete SQL follows the summary.
+In a table tab, changes stay in the grid until you commit them.
 
-On PostgreSQL, MySQL, MariaDB, SQLite and H2, a permanent table on a writable connection can be edited directly in its grid. HooriDB names each row by its primary key. Without one, it uses the first unique key (by name) whose columns are all `NOT NULL` and that covers every row. Without such a key, it names a row by the original values of all its columns, `NULL` included:
+- **Edit a cell.** Double-click it, press `Enter` or `F2`, or start typing. Use `Ctrl+V` to paste, `Delete` to clear and `Ctrl+0` to set a nullable cell to `NULL`. Use `Ctrl+Z` and `Ctrl+Y` to undo and redo.
+- **Add a row.** Press `Insert` or `Ctrl++`, or choose **Rows > Insert row** from the context menu. The new row appears after the current row. Leave a cell at `DEFAULT` to let the database supply its value. An explicit `NULL` overrides a default.
+- **Mark rows for deletion.** Select loaded rows and press `Ctrl+-` or `Ctrl+Delete`, or choose **Rows > Delete rows**. Repeat to unmark existing rows. Deleting a new row removes it immediately.
+- **Review changes.** Choose **Revert selection** to undo selected changes, unmark selected rows or remove selected new rows. **Revert all** discards every pending change, including edits in hidden columns.
+- **Commit.** Choose **Commit…**. In **DML Preview**, check the connection, database, up to four example changes and the full SQL. Confirm **Commit** to send the statements in one transaction on a separate write connection.
 
-- **Edit cells:** Double-click a cell, press `Enter` or `F2`, or start typing to edit it. Press `Ctrl+0` to set `NULL` (on nullable columns), `Delete` to clear, `Ctrl+V` to paste, and `Ctrl+Z` / `Ctrl+Y` to undo or redo.
-- **Insert rows:** Press `Insert` or `Ctrl++` (or right-click the grid and choose **Rows > Insert row**) to add a new row after the current row. Cells left empty show muted `DEFAULT` and are left out of the `INSERT` statement so the server fills in their defaults (a row with every cell empty shows as `VALUES (DEFAULT)` for its first column); press `Ctrl+0` on a nullable cell to set an explicit `NULL`.
-- **Delete rows:** Select one or more loaded rows and press `Ctrl+-` or `Ctrl+Delete` (or right-click and choose **Rows > Delete rows**) to mark them for deletion. Marked rows stay visible and struck through until committed, and pressing the shortcut again on marked rows unmarks them; deleting a new row removes it right away.
-- **Revert:** Press **Revert selection** in the edit bar to revert changed cells, unmark deleted rows, and remove new rows in the current selection, or press **Revert all** to discard every pending change.
-- **Preview and commit:** Press **Commit…** to open the **DML Preview** dialog, which shows all generated `UPDATE`, `DELETE`, and `INSERT` statements together before anything is sent. Confirming **Commit** writes them all or nothing in one transaction on a dedicated write connection, checking that each updated or deleted row still matches exactly one row by its key (and original cell values for updates), or by all its original values. If two rows are exactly alike, a change of one of them matches both, and nothing is written. After a commit that inserts, deletes, or changes a key, and after any commit to a table without a primary key, the table reloads so you see the server's rows and generated keys.
-- **Guards and read-only cases:** HooriDB asks before discarding pending changes on Refresh, a changed `WHERE` or `ORDER BY`, closing the tab, disconnecting, editing or deleting the connection, or exiting. Views, tables whose primary key columns you may not read, read-only connections, and binary or cut-short cells stay read-only, with the reason shown in the status line. In a table named by all its values, a row with a cut-short value stays read-only.
+### How HooriDB identifies a row
 
-For editing MongoDB documents, see [MongoDB](/docs/features/mongodb#edit-insert-copy-and-delete-documents), and see [Limitations](/docs/reference/limitations).
+HooriDB uses the primary key when available. Otherwise it looks for the first suitable unique key in name order. The key must cover all rows and its columns must be `NOT NULL`. If there is no such key, HooriDB uses all the original values, including `NULL`.
+
+Each update or deletion must match exactly one row. An update also checks the original values of the cells being changed. A missing row or multiple matches cause a rollback. HooriDB reloads after inserts, deletes and key changes. It also reloads after a commit to a table without a primary key.
+
+Views, read-only connections, hidden primary keys and incomplete values can prevent editing. The status line explains why. If a row needs all its original values for identification, a single incomplete value prevents editing the row. Binary cells are read-only.
+
+HooriDB asks before discarding pending changes when you refresh, change a filter or sort order, close the tab, disconnect, change or remove the connection, or quit. **If a connection failure leaves the commit outcome unknown, check the database before retrying.** Repeating an insert can create a duplicate.

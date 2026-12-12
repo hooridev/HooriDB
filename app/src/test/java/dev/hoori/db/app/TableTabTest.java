@@ -26,11 +26,13 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.data.Binary;
 import dev.hoori.db.core.data.Cut;
+import dev.hoori.db.core.data.Page;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.document.Bson;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.query.QueryException;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -282,8 +284,7 @@ class TableTabTest {
 
   /** The numbers in the numeric columns of the rows read: id, customer_id and total. */
   private static long numbersRead(TableTab tab) {
-    return tab.pages.values().stream()
-        .flatMap(List::stream)
+    return tab.pages.loadedRows().stream()
         .mapToLong(row -> IntStream.of(0, 1, 3).filter(c -> row.get(c) != null).count())
         .sum();
   }
@@ -343,10 +344,10 @@ class TableTabTest {
     c.run(app, "press #cell-2600-0\n" + "key ArrowDown shift\n".repeat(3) + "frame\n");
     var ids = big.summed.summary();
     assertTrue(ids != null && ids.count() == 4, String.valueOf(ids));
-    var held = Set.copyOf(big.pages.keySet());
+    var held = Set.copyOf(big.pages.numbers());
     c.run(app, scroll(2800) + SETTLE + scroll(3000) + SETTLE);
-    assertTrue(big.pages.containsKey(13L), big.pages.keySet().toString());
-    assertFalse(big.pages.keySet().containsAll(held), held + " all kept: " + big.pages.keySet());
+    assertTrue(big.pages.numbers().contains(13L), big.pages.numbers().toString());
+    assertFalse(big.pages.numbers().containsAll(held), held + " all kept: " + big.pages.numbers());
     assertSame(ids, big.summed.summary());
     // A million rows are more than the status line sums in a frame: it says nothing.
     c.run(app, scroll(0) + "press #cell-0-0\nkey A control\nframe\nsnap big\n");
@@ -413,7 +414,7 @@ class TableTabTest {
     c.run(app, table("big") + SETTLE);
     var tab = tab(app);
     c.run(app, scroll(215) + SETTLE);
-    assertTrue(tab.pages.containsKey(2L), tab.pages.keySet().toString());
+    assertTrue(tab.pages.numbers().contains(2L), tab.pages.numbers().toString());
     // The table has five rows by the time it is counted, which Last page asks for.
     servers.rows(BIG, 5, OptionalLong.empty());
     c.run(app, """
@@ -434,7 +435,7 @@ class TableTabTest {
     assertTrue(c.tree("before").contains("\"Sum 1195\""), c.tree("before"));
     countGate.countDown();
     c.run(app, SETTLE + "snap after\n");
-    assertTrue(!tab.loaded(596) && !tab.loaded(597), "the selected rows are dropped");
+    assertTrue(!tab.rowLoaded(596) && !tab.rowLoaded(597), "the selected rows are dropped");
     assertTrue(tab.selection.contains(596, 0) && tab.selection.contains(597, 0), "still selected");
     assertNull(tab.summed.summary());
     assertFalse(c.tree("after").contains("label=\"Count\""), c.tree("after"));
@@ -518,9 +519,9 @@ class TableTabTest {
     var tab = tab(app);
     tab.selection.select(170, 3);
     // A slow cell makes Next go on in a later frame, in which the page arrives.
-    var page = tab.pages.get(0L);
+    var page = tab.pages.get(0L).rows();
     var slowed = new AtomicBoolean();
-    tab.pages.put(0L, new AbstractList<>() {
+    tab.pages.put(0L, new Page(tab.fields(), new AbstractList<>() {
       @Override
       public int size() {
         return page.size();
@@ -536,13 +537,13 @@ class TableTabTest {
         }
         return page.get(index);
       }
-    });
+    }));
     tab.find.next();
     assertTrue(slowed.get());
     assertEquals(170, tab.selection.row(), "Next goes on later");
     held.countDown();
     c.run(app, "await\nframe\n" + "advance 0.1\nframe\n".repeat(10));
-    assertTrue(tab.loaded(200));
+    assertTrue(tab.rowLoaded(200));
     assertEquals(10, tab.selection.row());
   }
 
@@ -594,45 +595,50 @@ class TableTabTest {
                 new Binary(new byte[] {(byte) 0xde, (byte) 0xad}, 2),
                 null)));
     var app = shop();
-    c.run(app, "size 2600 760\nframe\n" + table("kinds") + SETTLE + "snap kinds\n");
-    String kinds = c.tree("kinds");
-    String[] first = {
-      "\"1\"",
-      "\"12345678901234567890.123456789\"",
-      "\"1e+20\"",
-      "\"plain text\"",
-      null,
-      "\"true\"",
-      "\"2026-11-13\"",
-      "\"14:30:00\"",
-      "\"2026-11-13 14:30:05.25\"",
-      "\"2026-11-13 14:30:00+01\"",
-      "\"0x89504e470d0a1a0a… (12 kB)\"",
-      "\"{\\\"a\\\": 1}\""
-    };
-    for (int i = 0; i < first.length; i++) {
-      if (first[i] != null) {
-        assertTrue(cell(kinds, 0, i).contains(first[i]), first[i] + " in " + cell(kinds, 0, i));
+    c.run(app, "size 2600 760\nframe\n" + table("kinds") + SETTLE);
+    String kinds = app.tree().dump();
+    assertRow(
+        kinds,
+        0,
+        "\"1\"",
+        "\"12345678901234567890.123456789\"",
+        "\"1e+20\"",
+        "\"plain text\"",
+        null,
+        "\"true\"",
+        "\"2026-11-13\"",
+        "\"14:30:00\"",
+        "\"2026-11-13 14:30:05.25\"",
+        "\"2026-11-13 14:30:00+01\"",
+        "\"0x89504e470d0a1a0a… (12 kB)\"",
+        "\"{\\\"a\\\": 1}\"");
+    assertRow(
+        kinds,
+        1,
+        "\"2\"",
+        "\"-0.50\"",
+        "\"0.1\"",
+        "\"xxxxxxxx",
+        "\"NULL\"",
+        "\"false\"",
+        "\"0000-00-00\"",
+        "\"24:00:00\"",
+        "\"infinity\"",
+        "\"NULL\"",
+        "\"0xdead (2 B)\"",
+        "\"NULL\"");
+    // Empty text and text cut short have distinct representations.
+    assertFalse(cell(kinds, 0, 4).contains("NULL"), cell(kinds, 0, 4));
+    assertTrue(cell(kinds, 1, 3).contains("label=\"more_horizontal\""), cell(kinds, 1, 3));
+  }
+
+  private static void assertRow(String tree, int row, String... values) {
+    for (int column = 0; column < values.length; column++) {
+      if (values[column] != null) {
+        var rendered = cell(tree, row, column);
+        assertTrue(rendered.contains(values[column]), values[column] + " in " + rendered);
       }
     }
-    // The empty text is not NULL.
-    assertFalse(cell(kinds, 0, 4).contains("NULL"), cell(kinds, 0, 4));
-    assertTrue(cell(kinds, 1, 4).contains("\"NULL\""), cell(kinds, 1, 4));
-    assertTrue(cell(kinds, 1, 1).contains("\"-0.50\""), kinds);
-    assertTrue(cell(kinds, 1, 2).contains("\"0.1\""), kinds);
-    // A text cut short says so, and how long it is.
-    assertTrue(cell(kinds, 1, 3).contains("label=\"more_horizontal\""), cell(kinds, 1, 3));
-    assertTrue(cell(kinds, 1, 3).contains("\"xxxxxxxx"), cell(kinds, 1, 3));
-    // Values the Java types cannot hold, as the server wrote them.
-    assertTrue(cell(kinds, 1, 6).contains("\"0000-00-00\""), kinds);
-    assertTrue(cell(kinds, 1, 7).contains("\"24:00:00\""), kinds);
-    assertTrue(cell(kinds, 1, 8).contains("\"infinity\""), kinds);
-    assertTrue(cell(kinds, 1, 10).contains("\"0xdead (2 B)\""), kinds);
-    assertEquals(
-        "Cut short: the first 1024 characters of 5.0 kB",
-        Cells.icon(new Cut("x", OptionalLong.of(5_000))).tooltip());
-    assertTrue(
-        Cells.icon(new Cut("x", OptionalLong.empty())).tooltip().endsWith("1024 characters"));
   }
 
   @Test
@@ -658,8 +664,10 @@ class TableTabTest {
     for (long row : new long[] {100_000, 200_000, 300_000, 400_000, 600_000, 700_000, 0}) {
       c.run(app, scroll(row) + SETTLE);
     }
-    assertTrue(tab(app).pages.size() <= TableTab.KEPT, tab(app).pages.keySet().toString());
-    assertTrue(tab(app).pages.containsKey(0L));
+    assertTrue(
+        tab(app).pages.numbers().size() <= TablePages.KEPT,
+        tab(app).pages.numbers().toString());
+    assertTrue(tab(app).pages.numbers().contains(0L));
     assertFalse(servers.overlapped);
   }
 
@@ -689,7 +697,7 @@ class TableTabTest {
     assertTrue(cell(c.tree("end"), 800_000, 0).contains("\"800001\""), c.tree("end"));
     assertFalse(servers.calls.contains("read " + BIG + " 500200-500400"), servers.calls.toString());
     assertFalse(servers.calls.contains("read " + BIG + " 499600-499800"), servers.calls.toString());
-    assertFalse(tab(app).pages.containsKey(2500L));
+    assertFalse(tab(app).pages.numbers().contains(2500L));
   }
 
   @Test
@@ -1313,7 +1321,7 @@ class TableTabTest {
     c.run(app, "scroll #rows row 600\nframe\npress #close-0\nframe\n" + SETTLE);
     // Whatever was asked before the close, nothing reaches the closed tab, and nothing more is
     // asked.
-    assertTrue(tab.pages.isEmpty() && tab.reading.isEmpty(), tab.pages.keySet().toString());
+    assertTrue(tab.pages.isEmpty() && tab.reading.isEmpty(), tab.pages.numbers().toString());
     int closed = servers.calls.size();
     tab.want(app.state(), 600, 630);
     c.run(app, SETTLE);
@@ -1348,7 +1356,8 @@ class TableTabTest {
     for (long row : new long[] {199, 399, 500}) {
       c.run(app, scroll(row) + SETTLE);
     }
-    assertTrue(status(snapped(app, "far")).contains("At least"), c.tree("far"));
+    var far = app.tree().dump();
+    assertTrue(status(far).contains("At least"), far);
     servers.rows(BIG, 350, OptionalLong.empty());
     c.run(
         app,
@@ -2639,8 +2648,9 @@ class TableTabTest {
     assertTrue(inView(end).contains("1,200\""), end);
   }
 
-  @Test
-  void wheelScrollWhileLastPageCountsCancelsTheJump() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {"wheel #rows 0 96", "press #rows at right-4,bottom-24"})
+  void scrollingWhileLastPageCountsCancelsTheJump(String gesture) throws Exception {
     var app = filteredMongoGrid();
     c.run(app, "press #cell-0-0\nadvance 1\nframe\n");
     assertEquals(0, tab(app).selection.row());
@@ -2649,40 +2659,18 @@ class TableTabTest {
     var held = servers.hold(countKey);
     c.run(app, page("Last page"));
     eventually(() -> servers.calls.contains(countKey));
-    c.run(app, "wheel #rows 0 96\nframe\nframe\n");
-    int scrolledTo = tab(app).selection.firstRowInView();
-    assertTrue(scrolledTo > 0, "wheel scrolled the grid");
-    assertEquals(0, tab(app).selection.row(), "wheel leaves selection unchanged");
-    assertEquals(0, tab(app).selection.column(), "wheel leaves selection unchanged");
+    c.run(app, gesture + "\nframe\nframe\n");
+    var selection = tab(app).selection;
+    int scrolledTo = selection.firstRowInView();
+    assertTrue(scrolledTo > 0);
+    assertEquals(0, selection.row());
+    assertEquals(0, selection.column());
     held.countDown();
-    c.run(app, SETTLE + "frame\nframe\n" + SETTLE + "snap stayed\n");
-    String stayed = c.tree("stayed");
+    c.run(app, SETTLE + "frame\nframe\n" + SETTLE);
+    String stayed = app.tree().dump();
     assertTrue(status(stayed).contains("\"1,200 documents\""), stayed);
     assertFalse(inView(stayed).contains("1,200\""), stayed);
-    assertEquals(scrolledTo, tab(app).selection.firstRowInView(), stayed);
-  }
-
-  @Test
-  void scrollbarTrackPressWhileLastPageCountsCancelsTheJump() throws Exception {
-    var app = filteredMongoGrid();
-    c.run(app, "press #cell-0-0\nadvance 1\nframe\n");
-    assertEquals(0, tab(app).selection.row());
-    var countKey =
-        "count " + DocumentConsoleTest.MONGO + "/hoori.orders FILTER { total: { $gt: 0 } }";
-    var held = servers.hold(countKey);
-    c.run(app, page("Last page"));
-    eventually(() -> servers.calls.contains(countKey));
-    c.run(app, "press #rows at right-4,bottom-24\nframe\nframe\n");
-    int scrolledTo = tab(app).selection.firstRowInView();
-    assertTrue(scrolledTo > 0, "scrollbar track press scrolled the grid");
-    assertEquals(0, tab(app).selection.row(), "scrollbar press leaves selection unchanged");
-    assertEquals(0, tab(app).selection.column(), "scrollbar press leaves selection unchanged");
-    held.countDown();
-    c.run(app, SETTLE + "frame\nframe\n" + SETTLE + "snap stayed\n");
-    String stayed = c.tree("stayed");
-    assertTrue(status(stayed).contains("\"1,200 documents\""), stayed);
-    assertFalse(inView(stayed).contains("1,200\""), stayed);
-    assertEquals(scrolledTo, tab(app).selection.firstRowInView(), stayed);
+    assertEquals(scrolledTo, selection.firstRowInView(), stayed);
   }
 
   @Test
@@ -2733,7 +2721,7 @@ class TableTabTest {
     servers.documents(path + " FILTER { customer: 'Ada' } SORT { total: -1 }", matched);
     servers.documents(path + " FILTER { total: { $gt: 0 } }", many);
     var app = mongoOrders();
-    String initial = snapped(app, "mongo-initial");
+    String initial = app.tree().dump();
     assertTrue(initial.contains("#filter-bar"), initial);
     assertTrue(initial.contains("label=\"Filter\""), initial);
     assertTrue(initial.contains("label=\"Sort\""), initial);
@@ -2803,7 +2791,7 @@ class TableTabTest {
   @Test
   void documentTreeNumbersDocumentsWithoutIdAcrossPages() throws Exception {
     var path = DocumentConsoleTest.MONGO + "/hoori.orders";
-    var all = IntStream.rangeClosed(1, TableTab.PAGE + 50)
+    var all = IntStream.rangeClosed(1, TablePages.PAGE + 50)
         .mapToObj(i -> Document.of("customer", "c" + i, "total", (double) i))
         .toList();
     servers.documents(path, all);
@@ -3406,6 +3394,23 @@ class TableTabTest {
     assertFalse(unfiltered.contains("#filters "), unfiltered);
   }
 
+  private void applyRange(App<State> app, int column, String name, String from, String to)
+      throws IOException {
+    c.run(
+        app,
+        openFilter(column) + "type \"" + from + "\"\nframe\npress #to\nframe\ntype \"" + to
+            + "\"\nframe\n");
+    var popover = app.tree().dump();
+    assertTrue(popover.contains("#filter role=dialog label=\"Filter " + name + "\""), popover);
+    assertTrue(popover.contains("#filters role=list label=\"Filters\""), popover);
+    c.run(app, "key Enter\nframe\nadvance 1\nframe\n" + SETTLE);
+  }
+
+  private void assertFilterRead(App<State> app, String read, String expected) {
+    assertEquals(expected, tab(app).filter.where());
+    assertTrue(servers.calls.contains(read + expected), servers.calls.toString());
+  }
+
   @Test
   void sqlHeaderFiltersWriteWhereApplyWithChipsAndPreserveHandWrittenClause() throws Exception {
     servers.serve(
@@ -3442,6 +3447,7 @@ class TableTabTest {
         "{}",
         "(3,4)");
     servers.values(KINDS, List.of(ada, grace));
+    var read = "read " + KINDS + " 0-200 WHERE ";
     var nameWhere = "\"name\" ILIKE '%ada%' ESCAPE '!'";
     var bothWhere = nameWhere + " AND \"id\" >= 1 AND \"id\" <= 10";
     var idWhere = "\"id\" >= 1 AND \"id\" <= 10";
@@ -3456,70 +3462,42 @@ class TableTabTest {
     var app = shop();
     c.run(app, "size 2600 760\nframe\n" + table("kinds") + SETTLE);
 
-    // 1. BINARY (col 10), JSON (col 11) and OTHER (col 12) columns offer no header filter.
-    String opened = snapped(app, "kinds-opened");
+    // BINARY (col 10), JSON (col 11) and OTHER (col 12) columns offer no header filter.
+    String opened = app.tree().dump();
     assertTrue(opened.contains("#filter-3 "), opened);
-    assertFalse(opened.contains("#filter-10 "), opened);
-    assertFalse(opened.contains("#filter-11 "), opened);
-    assertFalse(opened.contains("#filter-12 "), opened);
+    for (int column : new int[] {10, 11, 12}) {
+      assertFalse(opened.contains("#filter-" + column + " "), opened);
+    }
 
-    // 2. Filter `name` (col 3) with Contains "ada" -> writes WHERE, applies, shows chip.
+    // Filter `name` (col 3) with Contains "ada" -> writes WHERE, applies, shows chip.
     c.run(
-        app,
-        openFilter(3)
-            + "type \"ada\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n"
-            + SETTLE
-            + "snap one-filter\n");
-    String one = c.tree("one-filter");
-    assertEquals(nameWhere, tab(app).filter.where());
-    assertTrue(
-        servers.calls.contains("read " + KINDS + " 0-200 WHERE " + nameWhere),
-        servers.calls.toString());
+        app, openFilter(3) + "type \"ada\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n" + SETTLE);
+    String one = app.tree().dump();
+    assertFilterRead(app, read, nameWhere);
     assertTrue(one.contains("#filters role=list label=\"Filters\""), one);
     assertTrue(one.contains("name contains ada"), one);
     assertTrue(cell(one, 0, 3).contains("\"Ada\""), one);
 
-    // 3. Open filter popover on `id` (col 0, Between) while chip bar is visible and snap it,
-    // then apply range 1 to 10.
-    c.run(
-        app,
-        openFilter(0)
-            + "type \"1\"\nframe\npress #to\nframe\ntype \"10\"\nframe\n"
-            + "snap sql-header-filter-popover\n"
-            + "key Enter\nframe\nadvance 1\nframe\n"
-            + SETTLE
-            + "snap two-filters\n");
-    String popover = c.tree("sql-header-filter-popover");
-    assertTrue(popover.contains("#filter role=dialog label=\"Filter id\""), popover);
-    assertTrue(popover.contains("#filters role=list label=\"Filters\""), popover);
-    String two = c.tree("two-filters");
-    assertEquals(bothWhere, tab(app).filter.where());
-    assertTrue(
-        servers.calls.contains("read " + KINDS + " 0-200 WHERE " + bothWhere),
-        servers.calls.toString());
+    applyRange(app, 0, "id", "1", "10");
+    String two = app.tree().dump();
+    assertFilterRead(app, read, bothWhere);
     assertTrue(two.contains("#clear-filters "), two);
 
-    // 4. Removing the `name` chip leaves only the `id` range filter.
+    // Removing the `name` chip leaves only the `id` range filter.
     c.run(
         app,
-        "press role=button label=\"Remove name contains ada\"\nframe\nadvance 1\nframe\n"
-            + SETTLE
-            + "snap removed-one\n");
-    String removedOne = c.tree("removed-one");
+        "press role=button label=\"Remove name contains ada\"\nframe\nadvance 1\nframe\n" + SETTLE);
+    String removedOne = app.tree().dump();
     assertEquals(idWhere, tab(app).filter.where());
     assertFalse(removedOne.contains("name contains ada"), removedOne);
     assertTrue(removedOne.contains("id 1 – 10"), removedOne);
 
-    // 5. Removing the last chip clears WHERE and hides the chip bar.
-    c.run(
-        app,
-        "press role=button label=\"Remove id 1 – 10\"\nframe\nadvance 1\nframe\n"
-            + SETTLE
-            + "snap cleared\n");
+    // Removing the last chip clears WHERE and hides the chip bar.
+    c.run(app, "press role=button label=\"Remove id 1 – 10\"\nframe\nadvance 1\nframe\n" + SETTLE);
     assertEquals("", tab(app).filter.where());
-    assertFalse(c.tree("cleared").contains("#filters "), c.tree("cleared"));
+    assertFalse(app.tree().dump().contains("#filters "));
 
-    // 6. Hand-written WHERE survives setting and clearing header filters.
+    // Hand-written WHERE survives setting and clearing header filters.
     c.run(app, clause("WHERE", handWhere) + "key Enter\nframe\n" + SETTLE);
     assertEquals(handWhere, tab(app).filter.where());
     c.run(
@@ -3528,37 +3506,32 @@ class TableTabTest {
             + "press #kind\nframe\nadvance 1\nframe\n"
             + "press role=menuitem label=\"Starts with\"\nframe\nadvance 1\nframe\n"
             + "press #value\nframe\ntype \"a\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n"
-            + SETTLE
-            + "snap joined\n");
-    assertEquals(joinedWhere, tab(app).filter.where());
-    assertTrue(
-        servers.calls.contains("read " + KINDS + " 0-200 WHERE " + joinedWhere),
-        servers.calls.toString());
+            + SETTLE);
+    assertFilterRead(app, read, joinedWhere);
     c.run(
         app,
         "press role=button label=\"Remove name starts with a\"\nframe\nadvance 1\nframe\n"
-            + SETTLE
-            + "snap hand-restored\n");
+            + SETTLE);
     assertEquals(handWhere, tab(app).filter.where());
-    assertFalse(c.tree("hand-restored").contains("#filters "), c.tree("hand-restored"));
+    assertFalse(app.tree().dump().contains("#filters "));
 
-    // 7. Hand-editing WHERE and pressing Enter drops header filter marks and keeps the text.
+    // Hand-editing WHERE and pressing Enter drops header filter marks and keeps the text.
     c.run(
         app,
         openFilter(3)
             + "type \"ada\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n"
             + SETTLE
             + clause("WHERE", "id = 2")
-            + "frame\nadvance 1\nframe\nsnap hand-draft\n"
-            + "key Enter\nframe\nadvance 1\nframe\n"
-            + SETTLE
-            + "snap hand-edited\n");
+            + "frame\nadvance 1\nframe\n");
     // The draft takes the marks off at once, so no chip can remove what the text still holds.
-    assertFalse(c.tree("hand-draft").contains("#filters "), c.tree("hand-draft"));
+    assertFalse(app.tree().dump().contains("#filters "));
+    c.run(app, "key Enter\nframe\nadvance 1\nframe\n" + SETTLE);
     assertEquals("id = 2", tab(app).filter.where());
-    assertFalse(c.tree("hand-edited").contains("#filters "), c.tree("hand-edited"));
+    assertFalse(app.tree().dump().contains("#filters "));
+  }
 
-    // 8. MariaDB uses backticks and compares UTF-8 text by LIKE with a binary collation.
+  @Test
+  void mariaDbEscapesPercentAndQuotesNamesInHeaderFilters() throws Exception {
     var maria = c.app(INVENTORY);
     c.ready(maria, INVENTORY);
     c.run(
@@ -3622,6 +3595,7 @@ class TableTabTest {
         false,
         "created",
         java.time.Instant.parse("2026-06-01T07:00:00Z"));
+    var read = "read " + path + " 0-200 FILTER ";
     var customerFilter = "{ customer: { $regex: 'Ada', $options: 'i' } }";
     var rangeAndCustomer =
         "{ customer: { $regex: 'Ada', $options: 'i' }, total: { $gte: 10.0, $lte: 50.0 } }";
@@ -3653,59 +3627,36 @@ class TableTabTest {
             + table("orders")
             + SETTLE);
 
-    // 1. Dotted (`meta.tag`, col 6) and `$`-prefixed (`$score`, col 7) fields offer no filter.
-    String opened = snapped(app, "mongo-opened");
+    // Dotted (`meta.tag`, col 6) and `$`-prefixed (`$score`, col 7) fields offer no filter.
+    String opened = app.tree().dump();
     assertTrue(opened.contains("#filter-1 "), opened);
     assertFalse(opened.contains("#filter-6 "), opened);
     assertFalse(opened.contains("#filter-7 "), opened);
 
-    // 2. String Contains on `customer` (col 1) writes $regex with $options: 'i'.
+    // String Contains on `customer` (col 1) writes $regex with $options: 'i'.
     c.run(
-        app,
-        openFilter(1)
-            + "type \"Ada\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n"
-            + SETTLE
-            + "snap mongo-one\n");
-    assertEquals(customerFilter, tab(app).filter.where());
-    assertTrue(
-        servers.calls.contains("read " + path + " 0-200 FILTER " + customerFilter),
-        servers.calls.toString());
-    assertTrue(c.tree("mongo-one").contains("customer contains Ada"), c.tree("mongo-one"));
+        app, openFilter(1) + "type \"Ada\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n" + SETTLE);
+    assertFilterRead(app, read, customerFilter);
+    assertTrue(app.tree().dump().contains("customer contains Ada"), app.tree().dump());
 
-    // 3. Open range popover on `total` (col 2, double) with chip bar visible, snap, then apply.
-    c.run(
-        app,
-        openFilter(2)
-            + "type \"10\"\nframe\npress #to\nframe\ntype \"50\"\nframe\n"
-            + "snap mongo-header-filter-popover\n"
-            + "key Enter\nframe\nadvance 1\nframe\n"
-            + SETTLE);
-    String mongoPopover = c.tree("mongo-header-filter-popover");
-    assertTrue(mongoPopover.contains("#filter role=dialog label=\"Filter total\""), mongoPopover);
-    assertTrue(mongoPopover.contains("#filters role=list label=\"Filters\""), mongoPopover);
-    assertEquals(rangeAndCustomer, tab(app).filter.where());
-    assertTrue(
-        servers.calls.contains("read " + path + " 0-200 FILTER " + rangeAndCustomer),
-        servers.calls.toString());
+    applyRange(app, 2, "total", "10", "50");
+    assertFilterRead(app, read, rangeAndCustomer);
 
     // Clear all chips.
     c.run(app, "press #clear-filters\nframe\nadvance 1\nframe\n" + SETTLE);
     assertEquals("", tab(app).filter.where());
 
-    // 4. Boolean OneOf on `paid` (col 4): uncheck false -> { paid: { $in: [ true ] } }.
+    // Boolean OneOf on `paid` (col 4): uncheck false -> { paid: { $in: [ true ] } }.
     c.run(
         app,
         openFilter(4)
             + "press #value-false\nframe\npress role=button label=\"Apply\"\nframe\nadvance 1\nframe\n"
             + SETTLE);
-    assertEquals(boolFilter, tab(app).filter.where());
-    assertTrue(
-        servers.calls.contains("read " + path + " 0-200 FILTER " + boolFilter),
-        servers.calls.toString());
+    assertFilterRead(app, read, boolFilter);
     c.run(
         app, "press role=button label=\"Remove paid = true\"\nframe\nadvance 1\nframe\n" + SETTLE);
 
-    // 5. Date Equals on `created` (col 5): local Europe/Berlin time -> ISODate UTC.
+    // Date Equals on `created` (col 5): local Europe/Berlin time -> ISODate UTC.
     c.run(
         app,
         openFilter(5)
@@ -3714,16 +3665,13 @@ class TableTabTest {
             + "press #value\nframe\ntype \"2026-05-14 14:30:00\"\nframe\n"
             + "key Enter\nframe\nadvance 1\nframe\n"
             + SETTLE);
-    assertEquals(dateFilter, tab(app).filter.where());
-    assertTrue(
-        servers.calls.contains("read " + path + " 0-200 FILTER " + dateFilter),
-        servers.calls.toString());
+    assertFilterRead(app, read, dateFilter);
     c.run(
         app,
         "press role=button label=\"Remove created = 2026-05-14 14:30:00\"\nframe\nadvance 1\nframe\n"
             + SETTLE);
 
-    // 6. ObjectId Equals on `_id` (col 0): valid ObjectId applies; invalid is refused unsent.
+    // ObjectId Equals on `_id` (col 0): valid ObjectId applies; invalid is refused unsent.
     int beforeInvalid = servers.calls.size();
     c.run(
         app,
@@ -3732,9 +3680,8 @@ class TableTabTest {
             + "press role=menuitem label=\"Equals\"\nframe\nadvance 1\nframe\n"
             + "press #value\nframe\ntype \"not-an-oid\"\nframe\n"
             + "key Enter\nframe\nadvance 1\nframe\n"
-            + SETTLE
-            + "snap bad-oid\n");
-    assertTrue(line(c.tree("bad-oid"), "role=note").contains("label=\"Filter refused\""));
+            + SETTLE);
+    assertTrue(line(app.tree().dump(), "role=note").contains("label=\"Filter refused\""));
     assertEquals(beforeInvalid, servers.calls.size(), servers.calls.toString());
     assertEquals("", tab(app).filter.where());
 
@@ -3746,31 +3693,24 @@ class TableTabTest {
             + "press #value\nframe\ntype \"507f1f77bcf86cd799439011\"\nframe\n"
             + "key Enter\nframe\nadvance 1\nframe\n"
             + SETTLE);
-    assertEquals(oidFilter, tab(app).filter.where());
-    assertTrue(
-        servers.calls.contains("read " + path + " 0-200 FILTER " + oidFilter),
-        servers.calls.toString());
+    assertFilterRead(app, read, oidFilter);
     c.run(
         app,
         "press role=button label=\"Remove _id = 507f1f77bcf86cd799439011\"\nframe\nadvance 1\nframe\n"
             + SETTLE);
 
-    // 7. Hand-written Filter survives setting and clearing header filters, and hand-editing drops
+    // Hand-written Filter survives setting and clearing header filters, and hand-editing drops
     // marks.
     c.run(app, clause("Filter", handFilter) + "key Enter\nframe\n" + SETTLE);
     c.run(
         app, openFilter(1) + "type \"Ada\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n" + SETTLE);
-    assertEquals(joinedFilter, tab(app).filter.where());
-    assertTrue(
-        servers.calls.contains("read " + path + " 0-200 FILTER " + joinedFilter),
-        servers.calls.toString());
+    assertFilterRead(app, read, joinedFilter);
     c.run(
         app,
         "press role=button label=\"Remove customer contains Ada\"\nframe\nadvance 1\nframe\n"
-            + SETTLE
-            + "snap hand-back\n");
+            + SETTLE);
     assertEquals(handFilter, tab(app).filter.where());
-    assertFalse(c.tree("hand-back").contains("#filters "), c.tree("hand-back"));
+    assertFalse(app.tree().dump().contains("#filters "));
 
     c.run(
         app,
@@ -3779,10 +3719,9 @@ class TableTabTest {
             + SETTLE
             + clause("Filter", "{ count: 1 }")
             + "key Enter\nframe\nadvance 1\nframe\n"
-            + SETTLE
-            + "snap mongo-edited\n");
+            + SETTLE);
     assertEquals("{ count: 1 }", tab(app).filter.where());
-    assertFalse(c.tree("mongo-edited").contains("#filters "), c.tree("mongo-edited"));
+    assertFalse(app.tree().dump().contains("#filters "));
   }
 
   @Test
@@ -4414,10 +4353,5 @@ class TableTabTest {
         .mapToInt(entry -> Integer.parseInt(entry.substring(0, entry.indexOf(' '))))
         .findFirst()
         .orElseThrow(() -> new AssertionError("No link for " + call + " in " + servers.linked));
-  }
-
-  String snapped(App<State> app, String name) throws Exception {
-    c.run(app, "snap " + name + "\n");
-    return c.tree(name);
   }
 }

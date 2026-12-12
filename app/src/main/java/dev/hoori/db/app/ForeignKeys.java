@@ -264,7 +264,7 @@ final class ForeignKeys {
   /** The row's values of the columns, or none where one is not there whole and committed. */
   private static List<Object> valuesFor(TableTab tab, int gridRow, List<String> sourceColumns) {
     int pos = tab.positionOf(gridRow);
-    var row = pos < 0 || !tab.loaded(pos) ? null : tab.rowValues(pos);
+    var row = tab.rowAt(pos);
     if (row == null) {
       return List.of();
     }
@@ -374,7 +374,7 @@ final class ForeignKeys {
         return null;
       }
       int position = tab.positionOf(r);
-      if (position < 0 || !tab.loaded(position)) {
+      if (!tab.rowLoaded(position)) {
         return null;
       }
       return () -> {

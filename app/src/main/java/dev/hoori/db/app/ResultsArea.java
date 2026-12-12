@@ -42,7 +42,6 @@ import dev.hoori.db.core.execution.Transaction;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -367,7 +366,7 @@ final class ResultsArea {
             tabs,
             at < 0 ? tab.outputs.size() : at,
             i -> tab.shown = i < tab.outputs.size() ? tab.outputs.get(i) : null,
-            i -> {},
+            _ -> {},
             content,
             Tabs.options().variant(Tabs.Variant.LINE).switchKeys(false))
         .key("results")
@@ -801,66 +800,38 @@ final class ResultsArea {
     }
     momentsShown = moments;
     var nullText = Cells.nullText(s.settings.copyNull());
-    var editable = o.edits.editable;
-    var changes = o.edits.changes;
-    // While a write runs, an act holds the console or its connection was opened again, no edit,
-    // paste, undo or redo comes between; the changes staged stay shown.
-    BooleanSupplier free = () ->
-        o.edits.writing == null && s.guard.locked(tab) == null && ResultEdits.current(s, tab, o);
+    boolean edited = o.edits.changes != null;
+    var free = o.freeToEdit(s, tab);
     var columns = new ArrayList<DataGrid.Column>();
     for (int c = 0; c < o.fields.size(); c++) {
       int at = c;
       var field = o.fields.get(c);
       var col = Cells.column(
           field, o.widths, c, row -> row < o.rows.size() ? o.rows.get(row).get(at) : null, moments);
-      columns.add(
-          editable != null && changes != null
-              ? ResultEdits.editedColumn(o, col, at, free, true, moments)
-              : col);
+      columns.add(ResultEdits.editedColumn(o, col, at, free, true, moments));
     }
-    var options = DataGrid.options()
-        .select(o.selection)
-        .compactMenus(true)
+    var options = o.gridOptions(app, o.find, nullText)
         .onResize((c, w) -> o.widths[c] = w)
         .fitColumns(o.fit)
-        .rowNumbers()
-        .adaptiveHeaders()
-        .highlightCrosshair()
-        .nullBadge(true)
-        .copy(app.clipboard())
-        .find(app, o.find)
-        .nullText(nullText)
         // Every copy whole; an editable result keeps the kit's limit, which also bounds a paste or
         // clear of a selection (rethinkj/ui#511).
-        .copyLimit(editable == null ? 0 : 100_000, copy -> copy(app, o, copy, moments, nullText))
-        .loading(row -> row < o.rows.size(), (_, last) -> tab.want(s, o, last));
+        .copyLimit(edited ? 100_000 : 0, copy -> copy(app, o, copy, moments, nullText))
+        .loading(o::gridRowLoaded, (_, last) -> tab.want(s, o, last));
     if (o.chart.open()) {
       // Keep the chart in step with the rows the grid already shows, even on a wheel scroll.
       options.onRowsInView((_, _) -> {});
     }
     o.layout.apply(options);
-    int count;
-    if (editable != null && changes != null) {
+    if (edited) {
       ResultEdits.configureGrid(s, o, options, free, false);
-      count = changes.rowCount();
-    } else {
-      count = (int) Math.min(o.rows.size() + (o.more ? 1L : 0L), DocumentPresentation.GRID_ROWS);
     }
+    int count = o.gridRowCount();
     El grid =
         DataGrid.dataGrid(columns, count, options).key("grid").label("Rows of result " + o.number);
     // After the grid has moved the selection with its rows. A result's rows only grow, or change in
     // place where a commit wrote them, which counts as a change of its edits.
-    o.summed.build(
-        o.layout.shown(columns),
-        o.selection,
-        count,
-        row -> row < o.rows.size(),
-        List.of(),
-        o.rows.size(),
-        changes,
-        changes == null ? 0 : changes.revision(),
-        o.layout.key());
-    if (editable != null && changes != null) {
+    o.summed.build(o, columns, count, o.rows.size(), List.of());
+    if (edited) {
       Predicate<Key> guard =
           k -> o.rejectUnloadedKey(app, k) || copiesOneWhole(app, o, k, moments, nullText);
       grid.onKeyFirst(guard);

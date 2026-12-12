@@ -23,6 +23,7 @@ final class GridLayout {
   // The columns shown as the grid was last built, whose places the selection counts until the
   // grid is built again: a column hidden since moves the selection only then.
   private int[] built = new int[0];
+  private List<Integer> shownColumns = List.of();
   private int[] places = new int[0]; // of each column among all, its place in built or -1
 
   // Only table tabs have a stable identity across sessions. A query result owns its layout.
@@ -110,7 +111,7 @@ final class GridLayout {
       // Only automatic fitting of the first loaded page must leave an untouched table alone.
       changed |= restoredWidths || !tab.fit.isPending() || tab.pages.isEmpty() || tab.rows == 0;
     });
-    int[] previous = built;
+    var previous = shownColumns;
     apply(options);
     options.onFreeze(n -> {
       frozen = n;
@@ -118,7 +119,7 @@ final class GridLayout {
     });
     // The chooser may move even a hidden column. Check its order only while there are hidden ones
     // or when the visible columns have changed.
-    boolean moved = !opening && !Arrays.equals(previous, built);
+    boolean moved = !opening && !previous.equals(shownColumns);
     opening = false;
     if (key == null || (!changed && !moved && built.length == names.size())) {
       return;
@@ -148,11 +149,15 @@ final class GridLayout {
 
   /** Lets the grid that is built now hide, move and freeze its columns. */
   void apply(DataGrid.Options options) {
-    built = layout.shownColumns();
-    places = new int[names.size()];
-    Arrays.fill(places, -1);
-    for (int i = 0; i < built.length; i++) {
-      places[built[i]] = i;
+    int[] visible = layout.shownColumns();
+    if (names.size() != places.length || !Arrays.equals(visible, built)) {
+      built = visible;
+      shownColumns = Arrays.stream(visible).boxed().toList();
+      places = new int[names.size()];
+      Arrays.fill(places, -1);
+      for (int i = 0; i < built.length; i++) {
+        places[built[i]] = i;
+      }
     }
     options.columns(layout).frozen(Math.min(frozen, built.length)).onFreeze(n -> frozen = n);
   }
@@ -208,7 +213,7 @@ final class GridLayout {
 
   /** What changes where the columns shown or their order change, as a summary's key. */
   List<Integer> key() {
-    return Arrays.stream(built).boxed().toList();
+    return shownColumns;
   }
 
   int frozen() {

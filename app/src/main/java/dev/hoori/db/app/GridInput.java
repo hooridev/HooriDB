@@ -81,7 +81,7 @@ final class GridInput {
     var selection = target.selection();
     int row = selection.row();
     int field = target.layout().column(selection.column());
-    if (row >= gridRowCount(target)) {
+    if (row >= target.gridRowCount()) {
       return null;
     }
     return switch (access(target, row, field)) {
@@ -219,7 +219,7 @@ final class GridInput {
       return;
     }
     var positions = new ArrayList<Integer>();
-    int count = gridRowCount(t);
+    int count = t.gridRowCount();
     for (var range : ranges) {
       int bottom = Math.min(range.bottom(), count - 1);
       for (int row = Math.max(0, range.top()); row <= bottom; row++) {
@@ -266,19 +266,19 @@ final class GridInput {
   private static boolean clipboardReachesUnloaded(App<State> app, Target target) {
     int lines = DataGrid.parseText(app.clipboard().read()).size();
     int top = target.selection().row();
-    int bottom = Math.min(top + lines - 1, gridRowCount(target) - 1);
+    int bottom = Math.min(top + lines - 1, target.gridRowCount() - 1);
     return top >= 0 && bottom > top && rangeUnloadedGrid(target, top, bottom);
   }
 
   private static boolean selectionReachesUnloaded(Target target) {
     var selection = target.selection();
     int row = selection.row();
-    return row >= 0 && row < gridRowCount(target) && rangeUnloadedGrid(target, row, row)
+    return row >= 0 && row < target.gridRowCount() && rangeUnloadedGrid(target, row, row)
         || reachesUnloaded(target, selection.ranges());
   }
 
   private static boolean reachesUnloaded(Target target, List<DataGrid.Range> ranges) {
-    int count = gridRowCount(target);
+    int count = target.gridRowCount();
     for (var range : ranges) {
       int top = Math.max(0, range.top());
       int bottom = Math.min(range.bottom(), count - 1);
@@ -287,12 +287,6 @@ final class GridInput {
       }
     }
     return false;
-  }
-
-  /** Total rows shown in the grid, including staged new rows. */
-  private static int gridRowCount(Target t) {
-    var changes = t.edits().changes;
-    return changes == null || changes.isEmpty() ? t.rowCount() : changes.rowCount();
   }
 
   /** Whether any non-new row in grid row range {@code [gridTop, gridBottom]} is unloaded. */
