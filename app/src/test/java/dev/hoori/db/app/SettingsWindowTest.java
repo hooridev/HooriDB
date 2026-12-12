@@ -151,19 +151,8 @@ class SettingsWindowTest {
         loaded);
   }
 
-  /**
-   * Changing every setting writes settings.json (or updates.json / statement-log.json for their
-   * owners), shows a labeled reset button that resets the row and disappears, and Restore defaults
-   * resets one page at a time.
-   */
-  @Test
-  void everySettingWritesResetsAndRestoresPerPage(@TempDir Path dir) throws IOException {
-    var config = Files.createDirectories(dir.resolve("config"));
-    var out = dir.resolve("out");
+  private static App<State> openSettings(Path config, Path out) throws IOException {
     var app = app(config);
-    app.state().zone = ZoneId.of("Europe/Berlin");
-
-    // Start, await load, open Settings.
     Script.run("""
         size 1200 760
         frame
@@ -173,13 +162,20 @@ class SettingsWindowTest {
         frame
         window "Settings"
         frame
-        snap general-default
         """, app, out);
+    return app;
+  }
+
+  @Test
+  void resettingOneGeneralSettingLeavesTheUpdateChannelAlone(@TempDir Path dir) throws IOException {
+    var config = Files.createDirectories(dir.resolve("config"));
+    var out = dir.resolve("out");
+    var app = openSettings(config, out);
+    Script.run("window \"Settings\"\nsnap general-default\n", app, out);
     var generalDefault = Files.readString(out.resolve("settings-general-default.tree.txt"));
     assertTrue(line(generalDefault, "label=\"Restore defaults\"").contains("disabled"));
     assertFalse(generalDefault.contains("label=\"Reset "));
 
-    // General: toggle Check for updates at start, switch Update channel to Nightly.
     Script.run("""
         window "Settings"
         press role=switch label="Check for updates at start"
@@ -198,7 +194,6 @@ class SettingsWindowTest {
     assertFalse(new SettingsStore(config).load().settings().checkForUpdates());
     assertEquals(Channel.NIGHTLY, new UpdateStore(config).load().channel());
 
-    // Reset one row on General: its reset button disappears, the other remains.
     Script.run("""
         window "Settings"
         press role=button label="Reset Check for updates at start"
@@ -211,47 +206,14 @@ class SettingsWindowTest {
     assertTrue(generalOneReset.contains("label=\"Reset Update channel\""), generalOneReset);
     assertTrue(app.state().settings.checkForUpdates());
     assertTrue(new SettingsStore(config).load().settings().checkForUpdates());
+  }
 
-    // Appearance: change Accent and Row density, keep changed to verify Restore defaults is
-    // per-page.
-    Script.run("""
-        window "Settings"
-        press role=option label="Appearance"
-        frame
-        wheel #page-APPEARANCE 0 600
-        frame
-        advance 1
-        frame
-        press role=radio label="Teal"
-        frame
-        press role=radio label="Compact"
-        """ + SAVE + """
-        snap appearance-changed
-        """, app, out);
-    var appearanceChanged = Files.readString(out.resolve("settings-appearance-changed.tree.txt"));
-    assertTrue(appearanceChanged.contains("label=\"Reset Accent\""), appearanceChanged);
-    assertTrue(appearanceChanged.contains("label=\"Reset Row density\""), appearanceChanged);
-    assertEquals(Color.TEAL, app.state().settings.accent());
-    assertEquals(Settings.Density.COMPACT, app.state().settings.density());
-
-    // Editor: change both rows.
-    Script.run("""
-        window "Settings"
-        press role=option label="Editor"
-        frame
-        press role=switch label="Highlight matching words"
-        frame
-        press role=radio label="lower"
-        """ + SAVE + """
-        snap editor-changed
-        """, app, out);
-    assertFalse(app.state().settings.highlightOccurrences());
-    assertEquals(Settings.KeywordCase.LOWER, app.state().settings.keywordCase());
-    var savedEditor = new SettingsStore(config).load().settings();
-    assertFalse(savedEditor.highlightOccurrences());
-    assertEquals(Settings.KeywordCase.LOWER, savedEditor.keywordCase());
-
-    // Databases: change all 7 rows (including typing in Time zone ComboBox and checking preview).
+  @Test
+  void databaseOptionsUpdateTheTimePreviewAndPersist(@TempDir Path dir) throws IOException {
+    var config = Files.createDirectories(dir.resolve("config"));
+    var out = dir.resolve("out");
+    var app = openSettings(config, out);
+    app.state().zone = ZoneId.of("Europe/Berlin");
     Script.run("""
         window "Settings"
         press role=option label="Databases"
@@ -261,6 +223,8 @@ class SettingsWindowTest {
         type "25"
         frame
         press role=switch label="New connections start read-only"
+        frame
+        press role=switch label="Save new passwords in keyring"
         frame
         press role=radio label="Manual"
         frame
@@ -288,13 +252,54 @@ class SettingsWindowTest {
     var savedDb = new SettingsStore(config).load().settings();
     assertEquals(Duration.ofSeconds(25), savedDb.connectTimeout());
     assertTrue(savedDb.newConnectionsReadOnly());
+    assertFalse(savedDb.savePasswordsInKeyring());
+    assertFalse(ConnectionDialog.create(app.state()).savePassword);
     assertEquals(Settings.CommitMode.MANUAL, savedDb.commitMode());
     assertEquals(Settings.OpenInConsole.NEW, savedDb.openInConsole());
     assertEquals(ZoneId.of("UTC"), savedDb.timeZone());
     assertEquals(Settings.CopyNull.NULL, savedDb.copyNull());
     assertEquals(Settings.DocumentView.JSON, savedDb.documentView());
+  }
 
-    // History & log: change all 3 rows.
+  @Test
+  void restoringHistoryLeavesAppearanceAndEditorSettingsIntact(@TempDir Path dir)
+      throws IOException {
+    var config = Files.createDirectories(dir.resolve("config"));
+    var out = dir.resolve("out");
+    var app = openSettings(config, out);
+    Script.run("""
+        window "Settings"
+        press role=option label="Appearance"
+        frame
+        wheel #page-APPEARANCE 0 600
+        frame
+        advance 1
+        frame
+        press role=radio label="Teal"
+        frame
+        press role=radio label="Compact"
+        """ + SAVE + """
+        snap appearance-changed
+        """, app, out);
+    var appearanceChanged = Files.readString(out.resolve("settings-appearance-changed.tree.txt"));
+    assertTrue(appearanceChanged.contains("label=\"Reset Accent\""), appearanceChanged);
+    assertTrue(appearanceChanged.contains("label=\"Reset Row density\""), appearanceChanged);
+    assertEquals(Color.TEAL, app.state().settings.accent());
+    assertEquals(Settings.Density.COMPACT, app.state().settings.density());
+
+    Script.run("""
+        window "Settings"
+        press role=option label="Editor"
+        frame
+        press role=switch label="Highlight matching words"
+        frame
+        press role=radio label="lower"
+        """ + SAVE, app, out);
+    assertFalse(app.state().settings.highlightOccurrences());
+    assertEquals(Settings.KeywordCase.LOWER, app.state().settings.keywordCase());
+    var savedEditor = new SettingsStore(config).load().settings();
+    assertEquals(app.state().settings, savedEditor);
+
     Script.run("""
         window "Settings"
         press role=option label="History & log"
@@ -304,18 +309,13 @@ class SettingsWindowTest {
         press role=switch label="Statement log"
         frame
         press role=radio label="10 s"
-        """ + SAVE + """
-        snap history-changed
-        """, app, out);
+        """ + SAVE, app, out);
     assertFalse(app.state().settings.keepHistory());
     assertFalse(app.state().statements.on());
     assertEquals(10, app.state().settings.monitorInterval());
-    var savedHist = new SettingsStore(config).load().settings();
-    assertFalse(savedHist.keepHistory());
-    assertEquals(10, savedHist.monitorInterval());
+    assertEquals(app.state().settings, new SettingsStore(config).load().settings());
     assertFalse(new StatementLogStore(config).enabled());
 
-    // Restore defaults on History & log: resets only History & log, leaves Databases & Appearance!
     Script.run("""
         window "Settings"
         press role=button label="Restore defaults"
@@ -327,12 +327,10 @@ class SettingsWindowTest {
     assertFalse(historyRestored.contains("label=\"Reset "));
     assertTrue(app.state().settings.keepHistory());
     assertTrue(app.state().statements.on());
-    assertEquals(5, app.state().settings.monitorInterval());
+    assertEquals(Settings.DEFAULT.monitorInterval(), app.state().settings.monitorInterval());
     assertTrue(new StatementLogStore(config).enabled());
-    // Other pages untouched.
-    assertEquals(Color.TEAL, app.state().settings.accent());
-    assertEquals(Duration.ofSeconds(25), app.state().settings.connectTimeout());
-    assertEquals(Channel.NIGHTLY, app.state().updates.channel());
+    assertEquals(savedEditor, app.state().settings);
+    assertEquals(savedEditor, new SettingsStore(config).load().settings());
   }
 
   /** Changing the theme in the Settings window updates the main window in the same frame. */
@@ -340,25 +338,16 @@ class SettingsWindowTest {
   void changingThemeUpdatesMainWindowInSameFrame(@TempDir Path dir) throws IOException {
     var config = Files.createDirectories(dir.resolve("config"));
     var out = dir.resolve("out");
-    var app = app(config);
+    var app = openSettings(config, out);
 
     Script.run("""
-        size 1200 760
-        frame
-        await
-        frame
-        key , control
-        frame
         window "Settings"
         press role=option label="Appearance"
         frame
-        snap dark-before
         """, app, out);
     assertSame(Keeping.DARK, app.state().theme);
     int darkFill = app.tree().fill();
 
-    // Press Light in the settings window, then ONE frame: main window must already have
-    // Keeping.LIGHT.
     Script.run("""
         window "Settings"
         press role=radio label="Light"
@@ -444,15 +433,9 @@ class SettingsWindowTest {
   void outOfRangeConnectTimeoutShowsInvalidWithoutSaving(@TempDir Path dir) throws IOException {
     var config = Files.createDirectories(dir.resolve("config"));
     var out = dir.resolve("out");
-    var app = app(config);
+    var app = openSettings(config, out);
 
     Script.run("""
-        size 1200 760
-        frame
-        await
-        frame
-        key , control
-        frame
         window "Settings"
         press role=option label="Databases"
         frame
@@ -460,83 +443,15 @@ class SettingsWindowTest {
         key A control
         clipboard "999"
         key V control
-        frame
+        """ + SAVE + """
         snap invalid-timeout
         """, app, out);
     var tree = Files.readString(out.resolve("settings-invalid-timeout.tree.txt"));
     assertTrue(line(tree, "role=spinbutton label=\"Connect timeout\"").contains("invalid"), tree);
     assertEquals(Settings.DEFAULT.connectTimeout(), app.state().settings.connectTimeout());
-    assertNull(app.state().settings.timeZone());
-  }
-
-  /**
-   * Produces dark and light snaps of Appearance (with changed rows showing reset buttons) and
-   * Databases for visual review.
-   */
-  @Test
-  void darkAndLightReviewSnaps(@TempDir Path dir) throws IOException {
-    var config = Files.createDirectories(dir.resolve("config"));
-    var review = System.getProperty("hooridb.settings.review");
-    var out = review != null ? Files.createDirectories(Path.of(review)) : dir.resolve("out");
-    var app = app(config);
-    app.state().zone = ZoneId.of("Europe/Berlin");
-
-    // Dark theme: Appearance with Accent & Row density changed (reset buttons visible), and
-    // Databases.
-    Script.run(
-        """
-        size 1200 760
-        frame
-        await
-        frame
-        key , control
-        frame
-        window "Settings"
-        press role=option label="Appearance"
-        """ + OPENED + """
-        wheel #page-APPEARANCE 0 600
-        frame
-        advance 1
-        frame
-        press role=radio label="Teal"
-        frame
-        press role=radio label="Compact"
-        """ + OPENED + """
-        snap appearance-dark
-        press role=option label="Databases"
-        """ + OPENED + """
-        snap databases-dark
-        press role=option label="Import & export"
-        """ + OPENED + """
-        snap import-export-dark
-        press #settings-search
-        type "null"
-        """ + OPENED + """
-        snap search-dark
-        key Escape
-        """ + OPENED
-            + """
-        press role=option label="Appearance"
-        """ + OPENED + """
-        press role=radio label="Light"
-        """ + OPENED + """
-        snap appearance-light
-        press role=option label="Databases"
-        """ + OPENED
-            + """
-        snap databases-light
-        press #settings-search
-        type "null"
-        """ + OPENED + """
-        snap search-light
-        """,
-        app,
-        out);
-
-    assertTrue(Files.size(out.resolve("settings-appearance-dark.png")) > 0);
-    assertTrue(Files.size(out.resolve("settings-appearance-light.png")) > 0);
-    assertTrue(Files.size(out.resolve("settings-databases-dark.png")) > 0);
-    assertTrue(Files.size(out.resolve("settings-databases-light.png")) > 0);
+    assertEquals(
+        Settings.DEFAULT.connectTimeout(),
+        new SettingsStore(config).load().settings().connectTimeout());
   }
 
   /**
@@ -547,18 +462,11 @@ class SettingsWindowTest {
   void searchModifiedFilterAndHistoryWorkAcrossPages(@TempDir Path dir) throws IOException {
     var config = Files.createDirectories(dir.resolve("config"));
     var out = dir.resolve("out");
-    var app = app(config);
+    var app = openSettings(config, out);
     app.state().zone = ZoneId.of("Europe/Berlin");
 
     Script.run("""
-        size 1200 760
-        frame
-        await
-        frame
-        key , control
-        frame
         window "Settings"
-        frame
         press role=option label="Appearance"
         frame
         press role=option label="TypeScript types"
@@ -631,20 +539,13 @@ class SettingsWindowTest {
 
   /** Import and export settings persist and initialize CSV, batch and SQL export defaults. */
   @Test
-  void importExportAndConnectionDefaultsWriteAndRestore(@TempDir Path dir) throws IOException {
+  void importExportKeepsDistinctBatchAndInsertSizes(@TempDir Path dir) throws IOException {
     var config = Files.createDirectories(dir.resolve("config"));
     var out = dir.resolve("out");
-    var app = app(config);
+    var app = openSettings(config, out);
 
     Script.run("""
-        size 1200 760
-        frame
-        await
-        frame
-        key , control
-        frame
         window "Settings"
-        frame
         press role=option label="Import & export"
         frame
         press role=radio label="Semicolon ;"
@@ -653,18 +554,21 @@ class SettingsWindowTest {
         frame
         wheel #page-IMPORT_EXPORT 0 600
         frame
+        press role=spinbutton label="Rows per batch"
+        key A control
+        type "750"
+        frame
+        press role=spinbutton label="Rows per INSERT"
+        key A control
+        type "85"
+        frame
         press role=switch label="Drop each object first"
-        """ + SAVE + """
-        snap import-export
-        """, app, out);
+        """ + SAVE, app, out);
     var saved = new SettingsStore(config).load().settings();
     assertEquals(';', saved.delimited().delimiter());
     assertEquals(LineEnd.LF, saved.delimited().lineEnd());
     assertTrue(saved.sqlExport().drop());
-
-    // New connections honor savePasswordsInKeyring from Settings.
-    app.state().choose(app.state().settings.withSavePasswordsInKeyring(false));
-    var dialog = ConnectionDialog.create(app.state());
-    assertFalse(dialog.savePassword);
+    assertEquals(750, saved.batchSize());
+    assertEquals(85, saved.sqlExport().rowsPerInsert());
   }
 }

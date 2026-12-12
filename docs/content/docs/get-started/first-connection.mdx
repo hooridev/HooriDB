@@ -1,66 +1,65 @@
 ---
 title: Your first connection
-description: Create a connection, test it, and open its databases in the tree.
+description: Open a local database or connect to a server, test the connection and save it in Workspace.
 ---
 
-Before you can browse a database or run statements, add a connection to the Workspace.
+Choose **File > New connection…**. You can also use **New connection** in an empty Workspace or choose **+ > New connection…** in the Workspace toolbar.
+
+On **General**, choose the database type. Give the connection a name you will recognize and optionally choose a color for its tabs. If you leave **Name** blank, HooriDB uses the host or database address.
 
 <Shot
   name="connection-dialog"
-  alt="The connection dialog showing fields for Name, Color, Type, Driver, Host, Port, Database, TLS, User, and Password"
+  alt="The connection editor with a database type, connection name and server details"
 />
 
 ## Open or create a SQLite database
 
-1. Choose **File > New connection…** and select **SQLite** under **Type**.
-2. Choose **Browse…** or enter the full path to an existing file. **New…** creates a new, empty file immediately and leaves existing files untouched.
-3. For a read-only connection, enable **Read-only** on the **Security & access** tab.
-4. Choose **Test connection** or **Save**. HooriDB asks to download the Xerial driver the first time you connect. SQLite needs no server, user name, or password.
-5. Expand the connection and **main** to see its tables and views. Right-click the connection and choose **New console** to [run SQLite statements](/docs/features/console#sqlite).
+1. Set **Type** to **SQLite**. You only need a local database file.
+2. Choose **Browse…** or enter the full path to an existing file. To create an empty file immediately, choose **New…**. HooriDB leaves existing files untouched.
+3. To open an existing file for reading only, turn on **Read-only** under **Security & access**. If **New…** is disabled, check this setting.
+4. Choose **Save**, then expand the connection and **main** to see tables and views. Right-click the connection and choose **New console** to [run SQLite statements](/docs/features/console#sqlite).
 
 ## Connect to H2
 
-Choose **File > New connection…**, select **H2** under **Type**, then choose a database.
+Set **Type** to **H2** and choose a database.
 
-- To open an existing file, choose **Browse…** and select its `.mv.db` file. To prevent writes, enable **Read-only** under **Security & access** before connecting.
-- To create a database, choose **New…** or enter a full path without the `.mv.db` suffix. H2 creates the file when you first **Test connection** or connect. Saving the profile alone leaves the file system untouched.
-- For a temporary database, enter `mem:demo`. Consoles and the browser share the named database while connected. Closing the last connection discards its data.
-- For an existing server database, enter an address such as `tcp://localhost:9092/~/demo`. Use `ssl://` for a TLS server.
+- **Existing file.** Choose **Browse…** and select its `.mv.db` file. The **Read-only** switch under **Security & access** is available for existing local H2 files only.
+- **New file.** Choose **New…** or enter a full path without the `.mv.db` suffix. H2 creates the database the first time you test or connect. Saving the profile alone leaves the file system untouched.
+- **Temporary database.** Enter `mem:demo`. The browser and consoles share the named database until the last connection closes. Closing it discards the data.
+- **Server.** Enter an address such as `tcp://localhost:9092/~/demo`. Use `ssl://` for a TLS server.
 
-You can include the `jdbc:h2:` prefix. Pasting a full H2 JDBC address into **Host** also selects **H2** automatically. Omit settings after the address and enter **User** and **Password** in their own fields. The default user is `sa`. See [H2 connection modes](https://h2database.com/html/features.html#connection_modes) for how the addresses work.
+You can include the `jdbc:h2:` prefix. Pasting a full H2 JDBC address into **Host** also selects **H2** automatically. Omit settings after the address and enter **User** and **Password** in their own fields. The default user is `sa`. See [H2 connection modes](https://h2database.com/html/features.html#connection_modes) for more examples.
 
 Choose **Save**, then expand the connection, its database and the `PUBLIC` schema. Open a [console](/docs/features/console#h2) to create a table.
 
 ## Connect to a server
 
-1. Open the connection dialog in one of three ways:
-   - Press **New connection** in the empty Workspace sidebar.
-   - Press **+** in the Workspace toolbar and choose **New connection…**.
-   - Choose **File > New connection…**.
-2. Enter a **Name** for the connection. If you leave it blank, HooriDB displays the host name instead. You can also pick a **Color** to mark this connection in the tree and on its tabs.
-3. Choose the **Type**: **PostgreSQL**, **MySQL**, **MariaDB**, or **MongoDB**. The **Port** changes to the default port for that database (`5432` for PostgreSQL, `3306` for MySQL and MariaDB, `27017` for MongoDB) unless you already edited it. Every connection also has a **Read-only** checkbox, next to **Access**; see [SQL console](/docs/features/console#read-only-connections) and [MongoDB](/docs/features/mongodb#read-only-connections).
-4. Enter the **Host** (a host name or IP address, without protocol or port) and **Port** (`1` to `65535`).
-5. Optionally enter a **Database** name.
-6. Check the **TLS** setting: **Off** (not encrypted), **Encrypted, any certificate** (encrypts the connection without checking the server's identity), or **Encrypted and verified** (encrypts and checks the server's certificate and host name). Unless you pick a setting yourself, HooriDB chooses the default from the host text you type, not from DNS: local names (`localhost`) and private or loopback IP addresses get **Off**, and other hosts get **Encrypted, any certificate**. Selecting **Off** for a non-local host shows a warning.
-7. Enter your **User** and **Password**. Press the eye icon inside the password field to reveal or hide what you typed.
-8. Leave **Save in system keyring** checked to store the password in Windows Credential Manager (Windows) or your desktop Secret Service via `libsecret`, such as GNOME Keyring or KWallet (Linux). If you uncheck it, or if no keyring service is available, HooriDB keeps the password only until you close the app.
+1. On **General**, choose **PostgreSQL**, **MySQL**, **MariaDB** or **MongoDB**. For MongoDB you can also [paste a connection string](/docs/features/mongodb#paste-a-connection-string) into **Host**.
+2. Enter the **Host** name or IP address and the **Port** separately. HooriDB fills in the default port unless you already edited it. PostgreSQL uses `5432`, MySQL and MariaDB use `3306`, and MongoDB uses `27017`.
+3. Enter the **Database** if needed, then **User** and **Password**. The eye icon reveals or hides the password you typed.
+4. Select **Save in system keyring** to keep the password in Windows Credential Manager or your Linux desktop’s Secret Service. If you leave it unchecked or the keyring is unavailable, the password stays in memory for this run.
+5. Open **Security & access**. Check **TLS** and turn on **Read-only** if you only need to inspect data. See [read-only SQL connections](/docs/features/console#read-only-connections) or [read-only MongoDB connections](/docs/features/mongodb#read-only-connections).
+
+### Choose the TLS mode
+
+| Mode                           | What it does                                                             |
+| ------------------------------ | ------------------------------------------------------------------------ |
+| **Encrypted and verified**     | Encrypts the connection and checks the server certificate and host name. |
+| **Encrypted, any certificate** | Encrypts the connection without checking the server’s identity.          |
+| **Off**                        | Sends data over the network without TLS.                                 |
+
+For a host you type, HooriDB uses the host text to select the initial mode. Local names such as `localhost` and private or loopback IP addresses default to **Off**. Other hosts default to **Encrypted, any certificate**. You can change this before connecting. [MongoDB connection strings and DNS discovery](/docs/features/mongodb#connect-to-mongodb) have their own defaults.
 
 ## Test the connection and save
 
-Testing is optional. You can press **Save** right away, and HooriDB will ask to download the driver when you first connect. To check your settings before saving:
+**Test connection** is optional. It opens the database with the details in the editor. On success, the dialog shows the product and version. On failure, it shows the error and marks the relevant field when possible. Choose **Save** to keep the profile in Workspace.
 
-1. Press **Test connection**. Testing checks whether HooriDB can reach and log in to the server without saving the connection.
-2. The first time you use a database type, HooriDB asks before downloading its driver from Maven Central. The prompt shows the driver name, version, file size, and download URL. Press **Download** to continue, or **Not now** to stop.
-3. HooriDB downloads the driver, verifies its checksum, keeps it on disk for future connections, and tests the server connection.
-4. If the test succeeds, the dialog shows the server product and version. If it fails, HooriDB marks the relevant field and shows the error message.
-5. Press **Save** to add the connection to the Workspace.
-
-By default, HooriDB uses the recommended driver version. To pick a specific version before saving, open the **Driver** tab and select it under **Version**. See [Drivers](/docs/features/drivers) for details.
+If the [driver](/docs/features/drivers) is missing, HooriDB asks before downloading it from Maven Central when you test or first connect. Check the version and source, then choose **Download** or **Not now**. To select a specific version before saving, open the **Driver** tab and change **Version**.
 
 ## Connect and browse
 
-1. Expand the connection in the Workspace tree, double-click it, or select it and press `Enter`.
-2. For server connections, HooriDB uses a password kept for this session first, then the system keyring. Only if it has neither (or if the keyring does not answer in time) does it open a password dialog; enter the password, optionally check **Keep it until HooriDB closes**, and press **Connect**.
-3. Expand databases, schemas, tables, and columns in the tree, or right-click the connection and choose **New console** to run SQL (or shell statements on MongoDB).
+1. Expand the saved connection, double-click it, or select it and press `Enter`.
+2. If HooriDB asks for a password, enter it and choose **Connect**. Select **Keep it until HooriDB closes** to reuse it during this run. HooriDB checks passwords held in memory before trying the system keyring.
+3. Expand databases, schemas and tables to explore their contents. Right-click the connection and choose **New console** to run SQL or MongoDB shell statements.
 
-Continue with [Browse databases](/docs/features/browse), [SQL console](/docs/features/console), or [MongoDB](/docs/features/mongodb).
+Continue with [Browse databases](/docs/features/browse), [SQL console](/docs/features/console) or [MongoDB](/docs/features/mongodb).

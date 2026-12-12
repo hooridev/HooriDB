@@ -43,6 +43,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
@@ -96,13 +97,12 @@ final class SettingsRows {
   static final class Inputs {
     final ComboBox.State zoneBox = new ComboBox.State();
     final Menu.State encodingMenu = new Menu.State();
-    final ValueField.Draft timeoutDraft = new ValueField.Draft();
-    final ValueField.Draft batchDraft = new ValueField.Draft();
-    final ValueField.Draft insertRowsDraft = new ValueField.Draft();
-    // Out-of-range numbers typed on the way to valid ones; null while the setting's value shows.
-    Integer timeoutTyped;
-    Integer batchTyped;
-    Integer insertRowsTyped;
+    final NumberInput timeout = new NumberInput(
+        Settings.MIN_CONNECT_TIMEOUT_SECONDS, Settings.MAX_CONNECT_TIMEOUT_SECONDS, 1);
+    final NumberInput batch =
+        new NumberInput(Settings.MIN_BATCH_SIZE, Settings.MAX_BATCH_SIZE, 100);
+    final NumberInput insertRows =
+        new NumberInput(Settings.MIN_BATCH_SIZE, Settings.MAX_BATCH_SIZE, 10);
     // Invalid CSV NULL text typed on the way to a valid one; null while the setting's value shows.
     String csvNullTyped;
 
@@ -112,12 +112,9 @@ final class SettingsRows {
     }
 
     void clearDrafts() {
-      timeoutTyped = null;
-      timeoutDraft.clear();
-      batchTyped = null;
-      batchDraft.clear();
-      insertRowsTyped = null;
-      insertRowsDraft.clear();
+      timeout.clear();
+      batch.clear();
+      insertRows.clear();
       csvNullTyped = null;
     }
   }
@@ -376,7 +373,7 @@ final class SettingsRows {
         List.of("connect", "timeout", "seconds", "network", CONNECTION_KEYWORD),
         settings -> (int) settings.connectTimeout().getSeconds(),
         (settings, seconds) -> settings.withConnectTimeout(Duration.ofSeconds(seconds)),
-        SettingsRows::timeoutRow);
+        ctx -> ctx.window().inputs.timeout.row(ctx));
     connections.add(
         "New connections start read-only",
         "Pre-select read-only when creating a new connection",
@@ -528,7 +525,7 @@ final class SettingsRows {
             List.of("batch", "rows", "copy", "transfer", IMPORT_KEYWORD, "insert"),
             Settings::batchSize,
             Settings::withBatchSize,
-            SettingsRows::batchSizeRow);
+            ctx -> ctx.window().inputs.batch.row(ctx));
     var sqlExport = new Section(rows, SettingsWindow.Page.IMPORT_EXPORT, "SQL export");
     sqlExport.add(
         "Rows per INSERT",
@@ -536,7 +533,7 @@ final class SettingsRows {
         List.of(SQL_KEYWORD, "dump", "insert", "rows", "batch", EXPORT_KEYWORD),
         s -> s.sqlExport().rowsPerInsert(),
         (s, v) -> s.withSqlExport(s.sqlExport().withRowsPerInsert(v)),
-        SettingsRows::insertRowsRow);
+        ctx -> ctx.window().inputs.insertRows.row(ctx));
     sqlExport.add(
         "Indexes and foreign keys after rows",
         "Add indexes and foreign keys after INSERT statements by default for faster restores",
@@ -690,77 +687,40 @@ final class SettingsRows {
     return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), control));
   }
 
-  private static El timeoutRow(Context<Integer> ctx) {
-    var inputs = ctx.window().inputs;
-    int shown = inputs.timeoutTyped != null ? inputs.timeoutTyped : ctx.value();
-    var write = ctx.write();
-    El control = numberField(
-        ctx.row().title(),
-        shown,
-        Settings.MIN_CONNECT_TIMEOUT_SECONDS,
-        Settings.MAX_CONNECT_TIMEOUT_SECONDS,
-        1,
-        inputs.timeoutDraft,
-        write == null
-            ? null
-            : next -> {
-              if (next >= Settings.MIN_CONNECT_TIMEOUT_SECONDS
-                  && next <= Settings.MAX_CONNECT_TIMEOUT_SECONDS) {
-                inputs.timeoutTyped = null;
-                write.accept(next);
-              } else {
-                inputs.timeoutTyped = next;
-              }
-            });
-    return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), control));
-  }
+  /** Each field keeps its own draft while the user is typing an out-of-range value. */
+  private static final class NumberInput {
+    private final ValueField.Draft draft = new ValueField.Draft();
+    private final int min;
+    private final int max;
+    private final int step;
+    private Integer typed;
 
-  private static El batchSizeRow(Context<Integer> ctx) {
-    var inputs = ctx.window().inputs;
-    int shown = inputs.batchTyped != null ? inputs.batchTyped : ctx.value();
-    var write = ctx.write();
-    El control = numberField(
-        ctx.row().title(),
-        shown,
-        Settings.MIN_BATCH_SIZE,
-        Settings.MAX_BATCH_SIZE,
-        100,
-        inputs.batchDraft,
-        write == null
-            ? null
-            : next -> {
-              if (Settings.validBatchSize(next)) {
-                inputs.batchTyped = null;
-                write.accept(next);
-              } else {
-                inputs.batchTyped = next;
-              }
-            });
-    return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), control));
-  }
+    NumberInput(int min, int max, int step) {
+      this.min = min;
+      this.max = max;
+      this.step = step;
+    }
 
-  private static El insertRowsRow(Context<Integer> ctx) {
-    var inputs = ctx.window().inputs;
-    int shown = inputs.insertRowsTyped != null ? inputs.insertRowsTyped : ctx.value();
-    var write = ctx.write();
-    El control = numberField(
-        ctx.row().title(),
-        shown,
-        Settings.MIN_BATCH_SIZE,
-        Settings.MAX_BATCH_SIZE,
-        10,
-        inputs.insertRowsDraft,
-        write == null
-            ? null
-            : next -> {
-              if (Settings.validBatchSize(next)) {
-                inputs.insertRowsTyped = null;
-                write.accept(next);
-              } else {
-                inputs.insertRowsTyped = next;
-              }
-            });
-    return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), control));
+    El row(Context<Integer> ctx) {
+      int shown = typed != null ? typed : ctx.value();
+      IntConsumer change = ctx.write() == null
+          ? null
+          : next -> {
+            if (next < min || next > max) {
+              typed = next;
+            } else {
+              typed = null;
+              ctx.write().accept(next);
+            }
+          };
+      var control = numberField(ctx.row().title(), shown, min, max, step, draft, change);
+      return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), control));
+    }
+
+    void clear() {
+      typed = null;
+      draft.clear();
+    }
   }
 
   private static Control<Character> csvCharRow(
