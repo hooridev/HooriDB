@@ -291,7 +291,7 @@ class TableTabEditTest {
             + "press #answer-discard\nframe\n" + OPENED + SETTLE);
     assertEquals(0, t.tab(app).pendingChanges());
     assertEquals(0, servers.writeCount());
-    assertTrue(cell(t.snapped(app, "after-refresh"), 0, 1).contains("\"Alice\""));
+    assertTrue(cell(app.tree().dump(), 0, 1).contains("\"Alice\""));
 
     // 2. Changed WHERE asks "Discard 1 change?"; Cancel keeps changes, Discard applies WHERE.
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n");
@@ -313,7 +313,7 @@ class TableTabEditTest {
     // 3. Pressing Enter with unchanged WHERE does not ask.
     c.run(app, "press #cell-0-1\ntype \"Bobby\"\nkey Enter\nframe\n");
     c.run(app, "press role=textbox label=\"WHERE\"\nkey Enter\nframe\n" + OPENED);
-    assertFalse(t.snapped(app, "unchanged").contains("role=dialog"));
+    assertFalse(app.tree().dump().contains("role=dialog"));
     assertEquals(1, t.tab(app).pendingChanges());
 
     // 4. Changed ORDER BY asks "Discard 1 change?" and Discard applies it.
