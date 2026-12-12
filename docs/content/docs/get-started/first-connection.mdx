@@ -5,7 +5,7 @@ description: Open a local database or connect to a server, test the connection a
 
 Choose **File > New connection…**. You can also use **New connection** in an empty Workspace or choose **+ > New connection…** in the Workspace toolbar.
 
-On **General**, choose the database type. Give the connection a name you will recognize and optionally choose a color for its tabs. If you leave **Name** blank, HooriDB uses the host or database address.
+On **General**, choose a database from the list on the left. In a narrow window, use **Type** above the fields. Give the connection a name you will recognize and optionally choose a color for its tabs. If you leave **Name** blank, HooriDB uses the host or database address.
 
 <Shot
   name="connection-dialog"
@@ -14,14 +14,14 @@ On **General**, choose the database type. Give the connection a name you will re
 
 ## Open or create a SQLite database
 
-1. Set **Type** to **SQLite**. You only need a local database file.
+1. Choose **SQLite**. You only need a local database file.
 2. Choose **Browse…** or enter the full path to an existing file. To create an empty file immediately, choose **New…**. HooriDB leaves existing files untouched.
 3. To open an existing file for reading only, turn on **Read-only** under **Security & access**. If **New…** is disabled, check this setting.
 4. Choose **Save**, then expand the connection and **main** to see tables and views. Right-click the connection and choose **New console** to [run SQLite statements](/docs/features/console#sqlite).
 
 ## Connect to H2
 
-Set **Type** to **H2** and choose a database.
+Choose **H2**, then specify a database.
 
 - **Existing file.** Choose **Browse…** and select its `.mv.db` file. The **Read-only** switch under **Security & access** is available for existing local H2 files only.
 - **New file.** Choose **New…** or enter a full path without the `.mv.db` suffix. H2 creates the database the first time you test or connect. Saving the profile alone leaves the file system untouched.

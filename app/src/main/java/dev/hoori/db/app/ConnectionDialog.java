@@ -21,6 +21,7 @@ import com.rethinkj.ui.Work;
 import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
+import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.ComboBox;
 import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Editing;
@@ -29,6 +30,7 @@ import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Group;
 import com.rethinkj.ui.kit.HuePicker;
 import com.rethinkj.ui.kit.Icon;
+import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Part;
 import com.rethinkj.ui.kit.Popover;
@@ -95,6 +97,8 @@ final class ConnectionDialog {
       Part.of(ConnectionProfile::agentAutoApprove, ConnectionProfile::withAgentAutoApprove);
 
   private static final String READ_ONLY_LABEL = "Read-only";
+  private static final float SIDEBAR_FORM_WIDTH = 638;
+  private static final String PROVIDER_KEY = "provider-";
   private static final List<Provider> PROVIDERS = List.of(Provider.values());
   private static final List<Tabs.Tab> TABS =
       Arrays.stream(Page.values()).map(p -> new Tabs.Tab(p.title, false, false)).toList();
@@ -845,8 +849,13 @@ final class ConnectionDialog {
     El save = button(
         PRIMARY, "Save", () -> save(s), Button.options().state(buttonState(changing(), ready())));
     El cancel = button(SECONDARY, "Cancel", cancelAction(s));
+    var window = s.app.windows().of(s.app);
+    // Leave room for the dialog's margin, border and padding on both sides.
+    boolean sidebar = window == null
+        || window.width()
+            >= SIDEBAR_FORM_WIDTH + 4 * t.space().xl() + 2 * t.size().stroke();
     El tabContent = switch (page) {
-      case GENERAL -> generalTab(s, open);
+      case GENERAL -> generalTab(s, open, sidebar);
       case SECURITY -> securityTab(open);
       case DRIVER -> driverTab(s, open);
     };
@@ -859,9 +868,9 @@ final class ConnectionDialog {
             Tabs.options().variant(Tabs.Variant.LINE))
         .key("pages")
         .wFull()
-        .minSize(0, 12 * t.size().control());
+        .minSize(0, (sidebar ? 11 : 12) * t.size().control());
     El content = col()
-        .w(width())
+        .w(sidebar ? SIDEBAR_FORM_WIDTH : width())
         .gap(t.space().l())
         .child(tabs)
         // Enter while Save cannot go shows what keeps it, the empty host too.
@@ -904,16 +913,92 @@ final class ConnectionDialog {
     return new El[] {tlsBadge, readOnlyBadge, yoloBadge};
   }
 
-  /** What it is, where it connects, and who logs in: groups without headings. */
-  private El generalTab(State s, boolean open) {
+  /** Keep the fields on the same focus path when the provider list moves above them. */
+  private El generalTab(State s, boolean open, boolean sidebar) {
     Theme t = Theme.CURRENT.get();
-    var name = Form.group(null, nameRow(open));
     var location = Form.group(null, where(s, open));
-    El form = editing.value().provider().fileBased()
-        ? Form.form(Form.Labels.BESIDE, name, location)
-        : Form.form(
-            Form.Labels.BESIDE, name, location, Form.group(null, login(s, open)).divided());
-    return col().wFull().key("page-general").padding(t.space().l(), 0, 0, 0).child(form);
+    var login = editing.value().provider().fileBased()
+        ? null
+        : Form.group(null, login(s, open)).divided();
+    El body = col().wFull().key("page-general").padding(14, 0, 0, 0).gap(14);
+    El details = row().key("details").gap(t.space().xl()).wFull().align(Style.Align.START);
+    if (sidebar) {
+      String warning = driverWarning(s);
+      details
+          .child(providerList(s, open).warningMessage(warning))
+          .child(El.el().w(t.size().stroke()).hFull().fill(t.border().subtle()));
+      if (warning != null) {
+        body.child(Callout.callout(Callout.Kind.WARNING, warning));
+      }
+    } else {
+      body.child(
+          Form.form(Form.Labels.BESIDE, Form.labelWidth(location, login), typeField(s, open)));
+    }
+    return body.child(details.child(Form.form(Form.Labels.BESIDE, location, login)
+        .key("fields")
+        .minSize(0, 0)
+        .grow(1)));
+  }
+
+  /** While resizing, hand focus from the combo box (including its open filter) to the selection. */
+  private El providerList(State s, boolean open) {
+    El focused = s.app.focused();
+    boolean focus = providerBox.isOpen() || focused != null && "type".equals(focused.key());
+    providerBox.close();
+    El list = col().key("type").role("group").label("Type").w(139).gap(5);
+    for (var provider : PROVIDERS) {
+      El button = providerButton(provider, open ? () -> changeProvider(s, provider) : null);
+      if (focus && provider == editing.value().provider()) {
+        button.autofocus();
+      }
+      list.child(button);
+    }
+    return list;
+  }
+
+  private El providerButton(Provider provider, Runnable select) {
+    Theme t = Theme.CURRENT.get();
+    boolean active = provider == editing.value().provider();
+    int base = t.surface().panel();
+    boolean light = Colors.lightness(base) > 50;
+    int edge = t.accent().edge();
+    int fill = active ? Colors.mix(base, edge, light ? .14 : .067) : base;
+    int text = t.text().primary();
+    if (active) {
+      text = Colors.contrast(edge, fill) >= 4.5 ? edge : Colors.mix(edge, text, .38);
+    }
+    El button = row()
+        .key(PROVIDER_KEY + provider.name())
+        .align(Style.Align.CENTER)
+        .wFull()
+        .h(39)
+        .padding(0, 10)
+        .gap(10)
+        .radius(9)
+        .fill(fill)
+        .child(Icon.icon(Logos.plain(provider), Icon.Variant.NORMAL, 21)
+            .color(active ? logoColor(provider, light) : t.text().muted()))
+        .child(label(active ? Label.Variant.STRONG : Label.Variant.NORMAL, provider.displayName())
+            .fontSize(13.5f)
+            .color(text));
+    Card.pressable(button, provider.displayName(), active, select);
+    if (active) {
+      button.border(t.size().stroke(), Colors.mix(base, edge, light ? .84 : .58));
+    }
+    return button;
+  }
+
+  /** Only the selected logo keeps its own hue. The selection follows the window's accent. */
+  private static int logoColor(Provider provider, boolean light) {
+    return Colors.rgb(
+        switch (provider) {
+          case POSTGRESQL -> light ? 0x34659a : 0x8ebcf6;
+          case MARIADB -> light ? 0x963b56 : 0xf2a4b9;
+          case MYSQL -> light ? 0x6651a4 : 0xb9a7f8;
+          case MONGODB -> light ? 0x207449 : 0x6fd8a3;
+          case SQLITE -> light ? 0x007284 : 0x68d2ea;
+          case H2 -> light ? 0x975909 : 0xe7bd78;
+        });
   }
 
   /** TLS, Read-only, Agents and YOLO in one settings group. */
@@ -1057,9 +1142,9 @@ final class ConnectionDialog {
   private Form.Entry[] where(State s, boolean open) {
     var p = editing.value();
     var problems = p.problems();
-    var type = typeField(s, open);
+    var name = nameRow(open);
     if (p.provider().fileBased()) {
-      return new Form.Entry[] {type, fileField(s, open, p)};
+      return new Form.Entry[] {name, fileField(s, open, p)};
     }
     if (p.provider().usesDatabaseUrl()) {
       var control = row()
@@ -1077,7 +1162,7 @@ final class ConnectionDialog {
           .error(or(pastedError, or(problem, probe.error(Probe.At.HOST))))
           .help(
               "Open a .mv.db file, or enter mem:demo or tcp://localhost/~/demo. A new file is created on first connection or test.");
-      return new Form.Entry[] {type, database};
+      return new Form.Entry[] {name, database};
     }
     var address = address(s, open, problems);
     var database = field(
@@ -1088,8 +1173,8 @@ final class ConnectionDialog {
         .error(
             or(error(problems, ConnectionProfile.Field.DATABASE), probe.error(Probe.At.DATABASE)));
     return switch (p.provider().traits()) {
-      case Dialect _ -> new Form.Entry[] {type, address, database};
-      case DocumentDialect _ -> new Form.Entry[] {type, address, srvField(open), database};
+      case Dialect _ -> new Form.Entry[] {name, address, database};
+      case DocumentDialect _ -> new Form.Entry[] {name, address, srvField(open), database};
     };
   }
 
@@ -1182,18 +1267,20 @@ final class ConnectionDialog {
   /** The kind of database; a driver problem warns here so it stays visible on General. */
   private Form.Field typeField(State s, boolean open) {
     var p = editing.value();
-    return field(
-            "Type",
-            ComboBox.items(
-                    PROVIDERS,
-                    p.provider(),
-                    ConnectionDialog::type,
-                    providerBox,
-                    open ? v -> changeProvider(s, v) : null)
-                .key("type")
-                .label("Type")
-                .wFull())
-        .warning(driverWarning(s));
+    El box = ComboBox.items(
+            PROVIDERS,
+            p.provider(),
+            ConnectionDialog::type,
+            providerBox,
+            open ? v -> changeProvider(s, v) : null)
+        .key("type")
+        .label("Type")
+        .wFull();
+    El focused = s.app.focused();
+    if (focused != null && focused.key() != null && focused.key().startsWith(PROVIDER_KEY)) {
+      box.autofocus();
+    }
+    return field("Type", box).warning(driverWarning(s));
   }
 
   /** The host, and its port beside it but with SRV, where DNS gives the servers' ports. */

@@ -133,18 +133,64 @@ class ConnectionsTest {
       frame
       """;
 
-  /** Chooses the kind of server from the connection dialog's Type. */
+  /** Chooses a database in the connection dialog's sidebar. */
   static String provider(String name) {
     return """
-        press role=combobox label="Type"
-        frame
-        advance 1
-        frame
-        press role=option label="%s"
+        press role=button label="%s"
         frame
         advance 1
         frame
         """.formatted(name);
+  }
+
+  @Test
+  void theProviderFollowsTheSelectionAcrossWindowSizes() throws IOException {
+    var app = app();
+    run(app, NEW_SHOP + provider("MariaDB") + """
+        press #host
+        frame
+        snap wide
+        size 640 600
+        frame
+        snap narrow
+        size 1200 760
+        frame
+        focus #provider-MARIADB
+        frame
+        size 640 600
+        frame
+        snap collapsed
+        press role=combobox label="Type"
+        frame
+        advance 1
+        frame
+        press role=option label="PostgreSQL"
+        frame
+        advance 1
+        frame
+        press role=combobox label="Type"
+        frame
+        advance 1
+        frame
+        size 1200 760
+        frame
+        snap end
+        """);
+    String wide = tree("wide");
+    assertTrue(line(wide, "#provider-MARIADB").contains("selected"), wide);
+    assertTrue(line(wide, "#port").contains("\"3306\""), wide);
+    String narrow = tree("narrow");
+    assertTrue(line(narrow, "#host").contains("focused"), narrow);
+    assertFalse(narrow.contains("#provider-MARIADB"), narrow);
+    String collapsed = tree("collapsed");
+    assertTrue(line(collapsed, "#type").contains("focused"), collapsed);
+    String end = tree("end");
+    assertTrue(line(end, "#provider-POSTGRESQL").contains("selected"), end);
+    assertTrue(line(end, "#provider-POSTGRESQL").contains("focused"), end);
+    assertFalse(app.state().dialogs.dialog.providerBox.isOpen());
+    assertTrue(line(end, "#host").contains("\"db.example.com\""), end);
+    assertTrue(line(end, "#port").contains("\"5432\""), end);
+    assertEquals(List.of(), stored());
   }
 
   @Test
@@ -250,7 +296,7 @@ class ConnectionsTest {
   @Test
   void theListOfTypesTakesEscapeAndEnter() throws IOException {
     App<State> app = app();
-    run(app, NEW_SHOP + """
+    run(app, "size 640 600\nframe\n" + NEW_SHOP + """
         press role=combobox label="Type"
         frame
         advance 1
