@@ -28,6 +28,9 @@ public final class MongoDb implements DocumentDialect {
   // The synchronous driver needs its core and BSON beside it, and the record codec, which the core
   // looks for at run time, from version 4.6 on. The bridge is built and tested against 5.15.0,
   // whose API older versions lack in part, as SocketSettings' connectTimeout of a long.
+  private static final String ADMIN_DATABASE = "admin";
+  private static final String CONNECTION_ID = "connectionId";
+
   private final Driver driver = new Driver(
       "org.mongodb",
       "mongodb-driver-sync",
@@ -86,13 +89,13 @@ public final class MongoDb implements DocumentDialect {
 
   @Override
   public Set<String> systemDatabases() {
-    return Set.of("admin", "config", "local");
+    return Set.of(ADMIN_DATABASE, "config", "local");
   }
 
   // Where the server's own setup, Atlas and most deployments define users.
   @Override
   public String authDatabase() {
-    return "admin";
+    return ADMIN_DATABASE;
   }
 
   @Override
@@ -134,7 +137,7 @@ public final class MongoDb implements DocumentDialect {
 
     @Override
     public String database() {
-      return "admin";
+      return ADMIN_DATABASE;
     }
 
     @Override
@@ -167,12 +170,12 @@ public final class MongoDb implements DocumentDialect {
       Object own = null;
       for (var entry : entries) {
         if (entry.get("command") instanceof Document c && mark.equals(c.get("comment"))) {
-          own = entry.get("connectionId");
+          own = entry.get(CONNECTION_ID);
         }
       }
       var sessions = new ArrayList<ServerSession>();
       for (var entry : entries) {
-        var connection = entry.get("connectionId");
+        var connection = entry.get(CONNECTION_ID);
         if (connection instanceof Number && entry.get("client") instanceof String) {
           sessions.add(session(entry, connection.equals(own)));
         }
@@ -187,7 +190,7 @@ public final class MongoDb implements DocumentDialect {
       Object op = operation;
       try {
         op = Integer.parseInt(operation);
-      } catch (NumberFormatException e) {
+      } catch (NumberFormatException _) {
         // A shard's name and the operation's number on it.
       }
       return Document.of("killOp", 1, "op", op);
@@ -250,7 +253,7 @@ public final class MongoDb implements DocumentDialect {
       var opid = active && entry.get("opid") != null ? String.valueOf(entry.get("opid")) : "";
       var command = entry.get("command") instanceof Document c ? c : null;
       return new ServerSession(
-          String.valueOf(((Number) entry.get("connectionId")).longValue()),
+          String.valueOf(((Number) entry.get(CONNECTION_ID)).longValue()),
           opid,
           "",
           "",

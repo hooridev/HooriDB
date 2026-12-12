@@ -25,6 +25,9 @@ final class MongoConnectionString {
   private static final String STANDARD = "mongodb://";
   private static final String SRV = "mongodb+srv://";
 
+  private static final String MISSING_HOST = "Missing host in the connection string.";
+  private static final String INVALID_PORT = "Port must be a number from 1 to 65535.";
+
   private MongoConnectionString() {}
 
   /**
@@ -64,8 +67,29 @@ final class MongoConnectionString {
     int dot = namespace.indexOf('.');
     String database = dot < 0 ? namespace : namespace.substring(0, dot);
 
+    var hosts = hosts(hostsPart, srv, defaultPort);
+    var options = new Options();
+    if (query != null) {
+      options.read(query);
+    }
+    return Optional.of(new ConnectionString(
+        hosts.first().host(),
+        hosts.first().port(),
+        srv,
+        credentials.user(),
+        credentials.password(),
+        database,
+        options.authDatabase(credentials, database),
+        options.transport(srv),
+        options.unused,
+        hosts.others()));
+  }
+
+  private record Hosts(HostPort first, List<String> others) {}
+
+  private static Hosts hosts(String hostsPart, boolean srv, int defaultPort) {
     if (hostsPart.isEmpty()) {
-      throw new IllegalArgumentException("Missing host in the connection string.");
+      throw new IllegalArgumentException(MISSING_HOST);
     }
     var entries = List.of(hostsPart.split(",", -1));
     if (srv && entries.size() > 1) {
@@ -73,26 +97,8 @@ final class MongoConnectionString {
           "An SRV connection string cannot list more than one host.");
     }
     var hosts = entries.stream().map(e -> parseHostPort(e, srv, defaultPort)).toList();
-
-    var options = new Options();
-    if (query != null) {
-      options.read(query);
-    }
-    String authDatabase = options.authSource != null
-        ? options.authSource
-        : credentials.user().isEmpty() ? "" : database;
-
-    return Optional.of(new ConnectionString(
-        hosts.getFirst().host(),
-        hosts.getFirst().port(),
-        srv,
-        credentials.user(),
-        credentials.password(),
-        database,
-        authDatabase,
-        options.tls(srv),
-        options.unused,
-        entries.subList(1, entries.size())));
+    // The form uses the first host but still validates and reports every additional one.
+    return new Hosts(hosts.getFirst(), entries.subList(1, entries.size()));
   }
 
   private record Credentials(String user, String password) {}
@@ -169,7 +175,22 @@ final class MongoConnectionString {
       }
     }
 
-    Tls tls(boolean srv) {
+    private static boolean parseBoolean(String value) {
+      return switch (value.toLowerCase(Locale.ROOT)) {
+        case "true" -> true;
+        case "false" -> false;
+        default -> throw new IllegalArgumentException("TLS options must be true or false.");
+      };
+    }
+
+    String authDatabase(Credentials credentials, String database) {
+      if (authSource != null) {
+        return authSource;
+      }
+      return credentials.user().isEmpty() ? "" : database;
+    }
+
+    Tls transport(boolean srv) {
       // Asking to relax TLS asks for TLS, unless tls=false says otherwise.
       boolean relaxed = insecure || allowInvalid;
       if (!(tls != null ? tls : srv || relaxed)) {
@@ -183,7 +204,7 @@ final class MongoConnectionString {
 
   private static HostPort parseHostPort(String entry, boolean srv, int defaultPort) {
     if (entry.isEmpty()) {
-      throw new IllegalArgumentException("Missing host in the connection string.");
+      throw new IllegalArgumentException(MISSING_HOST);
     }
     if (entry.toLowerCase(Locale.ROOT).contains("%2f")) {
       throw new IllegalArgumentException("Unix domain socket paths are not supported.");
@@ -198,7 +219,7 @@ final class MongoConnectionString {
     String host = colon < 0 ? entry : entry.substring(0, colon);
     int port = colon < 0 ? defaultPort : port(entry.substring(colon + 1), srv);
     if (host.isEmpty()) {
-      throw new IllegalArgumentException("Missing host in the connection string.");
+      throw new IllegalArgumentException(MISSING_HOST);
     }
     if (!ConnectionProfile.isHost(host)) {
       throw new IllegalArgumentException("Invalid host in the connection string.");
@@ -235,28 +256,20 @@ final class MongoConnectionString {
 
   private static int parsePort(String text) {
     if (text.isEmpty() || text.length() > 5) {
-      throw new IllegalArgumentException("Port must be a number from 1 to 65535.");
+      throw new IllegalArgumentException(INVALID_PORT);
     }
     int value = 0;
     for (int i = 0; i < text.length(); i++) {
       char c = text.charAt(i);
       if (c < '0' || c > '9') {
-        throw new IllegalArgumentException("Port must be a number from 1 to 65535.");
+        throw new IllegalArgumentException(INVALID_PORT);
       }
       value = value * 10 + (c - '0');
     }
     if (value < 1 || value > 65535) {
-      throw new IllegalArgumentException("Port must be a number from 1 to 65535.");
+      throw new IllegalArgumentException(INVALID_PORT);
     }
     return value;
-  }
-
-  private static boolean parseBoolean(String value) {
-    return switch (value.toLowerCase(Locale.ROOT)) {
-      case "true" -> true;
-      case "false" -> false;
-      default -> throw new IllegalArgumentException("TLS options must be true or false.");
-    };
   }
 
   private static String decodePercent(String text) {

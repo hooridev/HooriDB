@@ -16,17 +16,8 @@ S1192 core/src/main/java/dev/hoori/db/core/data/Rows.java " FROM "
 S1192 core/src/main/java/dev/hoori/db/core/data/Rows.java "provider"
 S1192 core/src/main/java/dev/hoori/db/core/data/Rows.java "SELECT "
 S1192 core/src/main/java/dev/hoori/db/core/data/Rows.java "WHERE"
-S1192 core/src/main/java/dev/hoori/db/core/dialect/MongoConnectionString.java "Missing host in the connection string."
-S1192 core/src/main/java/dev/hoori/db/core/dialect/MongoConnectionString.java "Port must be a number from 1 to 65535."
-S1192 core/src/main/java/dev/hoori/db/core/dialect/MongoDb.java "admin"
-S1192 core/src/main/java/dev/hoori/db/core/dialect/MongoDb.java "connectionId"
 S1192 core/src/main/java/dev/hoori/db/core/dialect/MySqlFamily.java "No schemas"
 S1192 core/src/main/java/dev/hoori/db/core/dialect/PostgreSql.java "postgresql"
-S1192 core/src/main/java/dev/hoori/db/core/document/DocumentFilters.java "$regex"
-S1192 core/src/main/java/dev/hoori/db/core/document/DocumentFilters.java "decimal"
-S1192 core/src/main/java/dev/hoori/db/core/document/DocumentFilters.java "expects a decimal number: "
-S1192 core/src/main/java/dev/hoori/db/core/document/DocumentRun.java "nModified"
-S1192 core/src/main/java/dev/hoori/db/core/document/Shell.java "A number is needed"
 S1192 core/src/main/java/dev/hoori/db/core/mcp/McpProtocol.java "Argument '"
 S1192 core/src/main/java/dev/hoori/db/core/mcp/TokenStore.java "The MCP token file "
 S1192 core/src/main/java/dev/hoori/db/core/types/CollectionSample.java " documents"
@@ -52,7 +43,6 @@ S1845 core/src/main/java/dev/hoori/db/core/dialect/ErrorDialect.java#ErrorDialec
 S1845 core/src/main/java/dev/hoori/db/core/dialect/MariaDb.java#MariaDb.Connect tls/TLS
 S1845 core/src/main/java/dev/hoori/db/core/dialect/MySql.java#MySql.Connect tls/TLS
 S1845 core/src/main/java/dev/hoori/db/core/dialect/PostgreSql.java#PostgreSql.Connect tls/TLS
-S1845 core/src/main/java/dev/hoori/db/core/document/DocumentSession.java#DocumentSession cursor/CURSOR
 S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script aggregate/AGGREGATE
 S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script count/COUNT
 S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script cursor/CURSOR
@@ -63,8 +53,6 @@ S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script find/FIND
 S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script limit/LIMIT
 S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script pipeline/PIPELINE
 S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script verbosity/VERBOSITY
-S1845 core/src/main/java/dev/hoori/db/core/document/Shell.java#Shell name/NAME
-S1845 core/src/main/java/dev/hoori/db/core/document/Shell.java#Shell.Reader makers/MAKERS
 S1845 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore uncached/UNCACHED
 S1845 core/src/main/java/dev/hoori/db/core/dump/Dump.java#Dump.Content data/DATA
 S1845 core/src/main/java/dev/hoori/db/core/dump/Dump.java#Dump.Content structure/STRUCTURE
@@ -79,8 +67,6 @@ S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads select/SELECT
 S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier repeated/REPEATED
 S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier shown/SHOWN
 S1845 core/src/main/java/dev/hoori/db/core/types/PostgreSqlTypes.java#PostgreSqlTypes defined/DEFINED
-S3358 core/src/main/java/dev/hoori/db/core/dialect/MongoConnectionString.java#MongoConnectionString.parse
-S3358 core/src/main/java/dev/hoori/db/core/document/DocumentSession.java#DocumentSession.outcome
 S3776 core/src/main/java/dev/hoori/db/core/data/Editable.java#Editable.of
 S3776 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Writing.all
 S3776 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Writing.oneByOne
@@ -88,8 +74,6 @@ S3776 core/src/main/java/dev/hoori/db/core/data/PostgreSqlRows.java#PostgreSqlRo
 S3776 core/src/main/java/dev/hoori/db/core/data/Rows.java#Rows.each
 S3776 core/src/main/java/dev/hoori/db/core/data/Rows.java#Rows.read
 S3776 core/src/main/java/dev/hoori/db/core/data/Rows.java#Rows.render
-S3776 core/src/main/java/dev/hoori/db/core/dialect/MongoConnectionString.java#MongoConnectionString.parse
-S3776 core/src/main/java/dev/hoori/db/core/document/DocumentSession.java#DocumentSession.outcome
 S3776 core/src/main/java/dev/hoori/db/core/monitor/Credentials.java#Credentials.mask
 S3776 core/src/main/java/dev/hoori/db/core/monitor/SqlMonitor.java#SqlMonitor.variables
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPassword
@@ -120,12 +104,7 @@ S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.jav
 S7467 core/src/main/java/dev/hoori/db/core/definition/PostgreSqlViews.java#PostgreSqlViews.unset
 S7467 core/src/main/java/dev/hoori/db/core/definition/Sql.java#Sql.ending
 S7467 core/src/main/java/dev/hoori/db/core/definition/Sql.java#Sql.execute
-S7467 core/src/main/java/dev/hoori/db/core/dialect/MongoDb.java#MongoDb.Monitor.cancel
 S7467 core/src/main/java/dev/hoori/db/core/dialect/MySqlFamilyRoutines.java#MySqlFamilyRoutines.call
-S7467 core/src/main/java/dev/hoori/db/core/document/DocumentSession.java#DocumentSession.collectPaths
-S7467 core/src/main/java/dev/hoori/db/core/document/DocumentSession.java#DocumentSession.fields
-S7467 core/src/main/java/dev/hoori/db/core/document/Shell.java#Shell.Reader.makers
-S7467 core/src/main/java/dev/hoori/db/core/document/Shell.java#Shell.Reader.makers
 S7467 core/src/main/java/dev/hoori/db/core/document/Values.java#Values.found
 S7467 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore.lock
 S7467 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore.Progress.NONE
