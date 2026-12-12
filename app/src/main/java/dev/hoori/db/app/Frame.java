@@ -45,8 +45,8 @@ final class Frame {
     Theme t = Theme.CURRENT.get();
     El icon = HooriDb.appIcon((int) t.space().xxl(), symbol);
     float stroke = t.size().stroke();
-    int gray =
-        Colors.luminance(t.surface().window()) < 0.5 ? Colors.rgb(0x494C56) : Colors.rgb(0xBFC3CD);
+    boolean dark = Colors.luminance(t.surface().window()) < 0.5;
+    int gray = Colors.rgb(dark ? 0x494C56 : 0xBFC3CD);
     El border = el().absolute(0, 0)
         .wFull()
         .hFull()
