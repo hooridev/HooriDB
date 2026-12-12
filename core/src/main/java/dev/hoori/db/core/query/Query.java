@@ -362,7 +362,8 @@ public final class Query {
         && !Condition.TIME_LIMIT.in(provider, state, code);
   }
 
-  private static boolean closed(Connection connection) {
+  /** A driver that cannot report whether the connection is still open is treated as closed. */
+  public static boolean closed(Connection connection) {
     try {
       return connection.isClosed();
     } catch (SQLException | RuntimeException _) {

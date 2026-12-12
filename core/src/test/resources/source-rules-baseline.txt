@@ -22,7 +22,6 @@ S7467 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore.l
 S7467 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore.Progress.NONE
 S7467 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore.Progress.NONE
 S7467 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore.transfer
-S7467 core/src/main/java/dev/hoori/db/core/execution/Status.java#Status.of
 S7467 core/src/main/java/dev/hoori/db/core/find/DocumentFinder.java#DocumentFinder.held
 S7467 core/src/main/java/dev/hoori/db/core/find/Finder.java#Finder.candidates
 S7467 core/src/main/java/dev/hoori/db/core/types/DocumentTypes.java#DocumentTypes.Values.add

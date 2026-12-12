@@ -260,8 +260,7 @@ public final class Execution implements AutoCloseable {
           List.of(),
           false,
           Duration.ofNanos(System.nanoTime() - started),
-          transaction(-1),
-          autoCommit(-1));
+          callerStatus(-1));
     }
   }
 
@@ -286,8 +285,7 @@ public final class Execution implements AutoCloseable {
         Failure.Kind.ACCESS_DENIED,
         "The connection is read-only, and this statement may turn that off for the session, so"
             + " it was not sent. SHOW reads a setting.");
-    return new Portion(
-        List.of(refused), List.of(), false, Duration.ZERO, transaction(-1), autoCommit(-1));
+    return new Portion(List.of(refused), List.of(), false, Duration.ZERO, callerStatus(-1));
   }
 
   /** How long ending a statement that is given up may take before its connection is. */
@@ -373,8 +371,7 @@ public final class Execution implements AutoCloseable {
         messages,
         more,
         Duration.ofNanos(System.nanoTime() - started),
-        transaction(more ? -1 : status),
-        autoCommit(more ? -1 : status));
+        callerStatus(more ? -1 : status));
   }
 
   // Reads the results from the one it is on, given whether that is one of rows, until a result of
@@ -477,22 +474,11 @@ public final class Execution implements AutoCloseable {
     }
   }
 
-  // As the driver keeps it current, or from the status when the statement's last result ended
-  // well, and otherwise not known. The transaction of its own is none of the caller's, which it
-  // began without.
-  // As the transaction is known, the caller's while one of its own is open.
-  private Boolean autoCommit(int status) {
-    if (ownTransaction) {
-      return Boolean.TRUE;
-    }
-    return session.autoCommit(connection, status);
-  }
-
-  private Transaction transaction(int status) {
-    if (ownTransaction) {
-      return Transaction.NONE;
-    }
-    return session.transaction(connection, status);
+  // A transaction used solely to stream a query is invisible to the caller.
+  private Status callerStatus(int status) {
+    return ownTransaction
+        ? new Status(Transaction.NONE, true)
+        : session.snapshot(connection, status);
   }
 
   private boolean execute(int count) throws SQLException {

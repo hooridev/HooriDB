@@ -18,6 +18,9 @@ import java.sql.Connection;
  */
 public record Status(Transaction transaction, Boolean autoCommit) {
 
+  /** Neither the transaction state nor the commit mode could be determined. */
+  public static final Status UNKNOWN = new Status(Transaction.UNKNOWN, null);
+
   /**
    * Both as they are now: on PostgreSQL pgjdbc's, without a round trip; on MariaDB and MySQL from
    * the status that comes with the answer to {@code DO 0}, which starts no transaction, after which
@@ -31,19 +34,18 @@ public record Status(Transaction transaction, Boolean autoCommit) {
     var session = provider.dialect().session();
     var nothing = session.statusQuery();
     if (nothing.isEmpty()) {
-      return new Status(session.transaction(connection, -1), session.autoCommit(connection, -1));
+      return session.snapshot(connection, -1);
     }
     return Journal.sql(
         provider,
         Purpose.TRANSACTION,
         nothing.get(),
-        status -> Outcome.DONE,
+        _ -> Outcome.DONE,
         () -> Query.run(connection, provider, nothing.get(), statement -> {
           statement.execute();
           int status = session.status(connection);
           session.followAutoCommit(connection, status);
-          return new Status(
-              session.transaction(connection, status), session.autoCommit(connection, status));
+          return session.snapshot(connection, status);
         }));
   }
 }

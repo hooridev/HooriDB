@@ -33,6 +33,7 @@ import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.dump.DumpDialect;
 import dev.hoori.db.core.dump.PostgreSqlDump;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Outcome;
@@ -1199,34 +1200,34 @@ public final class PostgreSql implements Dialect {
       return -1;
     }
 
-    /**
-     * PostgreSQL's transaction state, which pgjdbc keeps from every message of the server; unknown
-     * on a closed connection, whose session the server may have ended.
-     */
+    @Override
+    public Status snapshot(Connection connection, int status) {
+      if (Query.closed(connection)) return Status.UNKNOWN;
+      var transaction = driverTransaction(connection);
+      try {
+        return new Status(transaction, connection.getAutoCommit());
+      } catch (SQLException | RuntimeException _) {
+        return new Status(transaction, null);
+      }
+    }
+
+    // Before opening a streaming transaction the caller has already checked the JDBC mode.
     @Override
     public Transaction transaction(Connection connection, int status) {
+      return Query.closed(connection) ? Transaction.UNKNOWN : driverTransaction(connection);
+    }
+
+    // pgjdbc keeps the transaction state from each server message, independently of JDBC mode.
+    private static Transaction driverTransaction(Connection connection) {
       try {
-        if (connection.isClosed()) {
-          return Transaction.UNKNOWN;
-        }
         return switch (call(connection, "getTransactionState").toString()) {
           case "IDLE" -> Transaction.NONE;
           case "OPEN" -> Transaction.OPEN;
           case "FAILED" -> Transaction.FAILED;
           default -> Transaction.UNKNOWN;
         };
-      } catch (SQLException | ReflectiveOperationException | RuntimeException _) {
+      } catch (ReflectiveOperationException | RuntimeException _) {
         return Transaction.UNKNOWN;
-      }
-    }
-
-    // pgjdbc's, which it keeps itself; not known on a closed connection.
-    @Override
-    public Boolean autoCommit(Connection connection, int status) {
-      try {
-        return connection.isClosed() ? null : connection.getAutoCommit();
-      } catch (SQLException | RuntimeException _) {
-        return null;
       }
     }
 

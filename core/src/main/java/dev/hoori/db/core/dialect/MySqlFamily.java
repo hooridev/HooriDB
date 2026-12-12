@@ -7,6 +7,7 @@ import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.definition.TableDialect;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.monitor.ServerSession;
 import dev.hoori.db.core.sql.Quoting;
@@ -1263,17 +1264,17 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     // closes them.
 
     @Override
-    public Transaction transaction(Connection connection, int status) {
+    public Status snapshot(Connection connection, int status) {
       if (status < 0) {
-        return Transaction.UNKNOWN;
+        return Status.UNKNOWN;
       }
-      return (status & SERVER_STATUS_IN_TRANS) == 0 ? Transaction.NONE : Transaction.OPEN;
+      var transaction =
+          (status & SERVER_STATUS_IN_TRANS) == 0 ? Transaction.NONE : Transaction.OPEN;
+      return new Status(transaction, serverAutoCommit(status));
     }
 
-    /** Whether auto-commit is on as the status says, or null where it is not known. */
-    @Override
-    public Boolean autoCommit(Connection connection, int status) {
-      return status < 0 ? null : (status & SERVER_STATUS_AUTOCOMMIT) != 0;
+    static boolean serverAutoCommit(int status) {
+      return (status & SERVER_STATUS_AUTOCOMMIT) != 0;
     }
 
     @Override

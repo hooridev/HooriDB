@@ -343,7 +343,7 @@ public final class MySql extends MySqlFamily {
       if (status < 0) {
         return;
       }
-      var server = (status & SERVER_STATUS_AUTOCOMMIT) != 0;
+      var server = serverAutoCommit(status);
       if (connection.getAutoCommit() != server) {
         Journal.call(Purpose.TRANSACTION, Journal.autoCommit(server), () -> {
           connection.setAutoCommit(server);
