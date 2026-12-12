@@ -53,22 +53,15 @@ public final class Secrets {
       boolean escapes,
       BitSet hidden) {
     for (var piece : pieces) {
-      switch (piece.kind()) {
-        case STRING -> {
-          if (piece.start() >= from || containsPassword(sql, piece, words)) {
-            hidden.set(piece.start(), piece.end());
-          }
-        }
-        case COMMENT -> {
-          // MySQL and MariaDB can execute a comment. Mask quoted values from the first
-          // password keyword, or throughout the comment if it contains its own assignment.
-          int start =
-              containsPassword(sql, piece, words) ? piece.start() : Math.max(from, piece.start());
-          hideQuoted(sql, hidden, start, piece.end(), escapes);
-        }
-        default -> {
-          // Unquoted numbers are handled separately using their preceding token.
-        }
+      if (piece.kind() == Statements.Piece.Kind.COMMENT) {
+        // MySQL and MariaDB can execute a comment. Mask quoted values from the first
+        // password keyword, or throughout the comment if it contains its own assignment.
+        int start =
+            containsPassword(sql, piece, words) ? piece.start() : Math.max(from, piece.start());
+        hideQuoted(sql, hidden, start, piece.end(), escapes);
+      } else if (piece.kind() == Statements.Piece.Kind.STRING
+          && (piece.start() >= from || containsPassword(sql, piece, words))) {
+        hidden.set(piece.start(), piece.end());
       }
     }
   }
