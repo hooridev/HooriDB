@@ -792,14 +792,8 @@ final class State {
             || !database(old).equals(database(profile)))) {
       var gone = new ArrayList<Tab>(tables(profile.id()));
       gone.addAll(comparisons(profile.id()));
-      gone.addAll(finds(profile.id()));
-      gone.addAll(types(profile.id()));
       gone.addAll(views(profile.id()));
-      forEachTab(t -> {
-        if (profile.id().equals(t.managedConnection()) && t.diagramId() == null) {
-          gone.add(t);
-        }
-      });
+      gone.addAll(unsavedBrowsers(profile.id()));
       close(gone);
     }
     if (old == null
@@ -1284,9 +1278,7 @@ final class State {
     if (dialogs.fileRun != null) {
       dialogs.fileRun.end(this, "HooriDB closed");
     }
-    finds(null).forEach(f -> f.end(this));
-    types(null).forEach(x -> x.end(this));
-    forEachTab(t -> t.endManaged(this));
+    forEachTab(Tab::endManaged);
     agents.endSessions(this);
     int at = ++exits;
     app.after(EXIT_SECONDS, () -> {
@@ -1482,8 +1474,6 @@ final class State {
       case TransferTab x -> x.id();
       case SyncTab x -> x.id;
       case RoutineTab x -> x.id;
-      case FindTab x -> x.id;
-      case TypesTab x -> x.id;
       default -> tab.managedConnection();
     };
   }
@@ -2064,19 +2054,6 @@ final class State {
     tab.read(this);
   }
 
-  /** The generated types of every window, of the connection or of all where it is null. */
-  List<TypesTab> types(UUID id) {
-    var all = new ArrayList<TypesTab>();
-    for (var group : tabs.groups()) {
-      for (var tab : group.tabs()) {
-        if (tab instanceof TypesTab x && (id == null || x.id.equals(id))) {
-          all.add(x);
-        }
-      }
-    }
-    return all;
-  }
-
   /** What TypeScript types are generated of: a schema, or a database without schemas, or a table. */
   record Typed(UUID id, Container container, Optional<Table> table) {}
 
@@ -2401,6 +2378,17 @@ final class State {
     };
   }
 
+  // Saved diagrams stay bound to the workspace entry when the connection changes or goes away.
+  private List<Tab> unsavedBrowsers(UUID id) {
+    var result = new ArrayList<Tab>();
+    forEachTab(t -> {
+      if (id.equals(t.managedConnection()) && t.diagramId() == null) {
+        result.add(t);
+      }
+    });
+    return result;
+  }
+
   /** Closes the tabs of the connection, in every window; query tabs detach their target. */
   private void closeTabs(UUID id) {
     var all = new ArrayList<Tab>(tables(id));
@@ -2416,13 +2404,7 @@ final class State {
     all.addAll(transfers(id));
     all.addAll(comparisons(id));
     all.addAll(routines(id));
-    all.addAll(finds(id));
-    all.addAll(types(id));
-    forEachTab(t -> {
-      if (id.equals(t.managedConnection()) && t.diagramId() == null) {
-        all.add(t);
-      }
-    });
+    all.addAll(unsavedBrowsers(id));
     close(all);
   }
 
@@ -2464,11 +2446,9 @@ final class State {
     if (dialogs.fileRun != null && dialogs.fileRun.id.equals(id)) {
       dialogs.fileRun.end(this, "its connection ended");
     }
-    finds(id).forEach(f -> f.end(this));
-    types(id).forEach(x -> x.end(this));
     forEachTab(t -> {
       if (id.equals(t.managedConnection())) {
-        t.endManaged(this);
+        t.endManaged();
       }
     });
     if (dialogs.export != null && dialogs.export.id.equals(id)) {
@@ -2507,10 +2487,11 @@ final class State {
     for (var routine : routines(id)) {
       routine.connected(this);
     }
-    for (var typed : types(id)) {
-      typed.read(this);
-    }
-    forEachTab(t -> t.connectedManaged(this, id));
+    forEachTab(t -> {
+      if (id.equals(t.managedConnection())) {
+        t.connectedManaged(this);
+      }
+    });
   }
 
   /**
@@ -2824,8 +2805,6 @@ final class State {
     if (dialogs.fileRun != null) {
       dialogs.fileRun.closeAll(this);
     }
-    finds(null).forEach(FindTab::close);
-    types(null).forEach(TypesTab::close);
     forEachTab(t -> {
       if (t.managedConnection() != null) {
         t.close();

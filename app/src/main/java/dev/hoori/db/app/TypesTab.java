@@ -28,9 +28,7 @@ import dev.hoori.db.core.AtomicFile;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
-import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Settings;
-import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.types.TableType;
 import dev.hoori.db.core.types.TypeScript;
 import dev.hoori.db.core.types.TypeScript.Options;
@@ -38,7 +36,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -56,7 +53,7 @@ import java.util.UUID;
  * batch at a time, one collection after another, and the declarations grow with each batch, until
  * all are read or Stop keeps what was read.
  */
-final class TypesTab implements Tab {
+final class TypesTab extends BrowsingTab {
 
   static final String TITLE = "TypeScript types";
 
@@ -65,12 +62,10 @@ final class TypesTab implements Tab {
   /** Why a call failed: a title and what the server said. */
   record Problem(String title, String text) {}
 
-  final UUID id;
   final Container container;
   final Optional<Table> table; // the one table or view, or empty for all of the container's
 
   List<TableType> found; // what was read, or null before it was
-  Lane.Asked asked; // the read under way, or null
   Problem problem; // why the last read or save failed, or null
   private String text = ""; // the declarations of what was read, as the options say
   private Options written; // the options the text was written with, or null before it was
@@ -88,14 +83,8 @@ final class TypesTab implements Tab {
   String said; // what the tab says for a while in its status line, or null
   private int says;
 
-  private Lane lane; // the tab's own session, or null while it has none
-  private char[] password; // a copy, for masking it in what the server says; wiped as it ends
-  private boolean closed;
-  private final State state; // for close, which is called without one
-
   TypesTab(State state, UUID id, Container container, Optional<Table> table) {
-    this.state = state;
-    this.id = id;
+    super(state, id, container.database().name(), "the types' session");
     this.container = container;
     this.table = table;
     this.sample = state.settings.documentSample();
@@ -114,86 +103,55 @@ final class TypesTab implements Tab {
     });
   }
 
-  /** Whether a read is under way. */
-  boolean busy() {
-    return asked != null;
-  }
-
   /** Whether it declares collections of documents, whose types it infers from a sample. */
   boolean documents(State s) {
     var profile = s.profile(id);
     return profile != null && Language.of(profile.provider()).documents();
   }
 
-  // The session
-
-  /** The tab's session, opened where it has none; empty while the tree's connection is closed. */
-  private Optional<Lane> lane(State s) {
-    if (lane != null && lane.broken()) {
-      closeSession(s);
-    }
-    if (lane == null && !closed) {
-      var session = s.catalog.browsingSession(s, id, container.database().name());
-      if (session == null) {
-        return Optional.empty();
-      }
-      password = session.password();
-      lane = session.lane();
-    }
-    return Optional.ofNullable(lane);
-  }
-
   // Handlers
 
   /** Reads the tables and views anew, with their columns' types. */
   void read(State s) {
-    if (asked != null) {
+    if (busy()) {
       return;
     }
     // Where it has no session, the note says that it is not connected.
-    lane(s).ifPresent(session -> {
+    lane().ifPresent(session -> {
       problem = null;
       if (documents(s)) {
-        sampleAll(s, session);
+        sampleAll(session);
         return;
       }
       var of = container;
       var named = table.map(Table::name);
-      asked = session.ask(
-          s.app,
+      request(
+          session,
           "read the types of " + place(),
-          Lane.Priority.VIEW,
           link -> link.types(of, named),
-          got -> {
-            asked = null;
-            setTypes(got);
-          },
-          error -> failed(s, error, READ_FAILED));
+          this::setTypes,
+          this::failed);
     });
   }
 
   // Reads the collection, or each of the database's in turn, from a sample of its documents.
-  private void sampleAll(State s, Lane session) {
+  private void sampleAll(Lane session) {
     stopped = false;
     batch = null;
     if (table.isPresent()) {
-      begin(s, session, List.of(table.get()));
+      begin(session, List.of(table.get()));
       return;
     }
     var of = container;
-    asked = session.ask(
-        s.app,
+    request(
+        session,
         "read the collections of " + place(),
-        Lane.Priority.VIEW,
         link -> link.tables(of),
-        got -> {
-          asked = null;
-          begin(s, session, got);
-        },
-        error -> failed(s, error, READ_FAILED));
+        got -> begin(session, got),
+        this::failed);
   }
 
-  private void begin(State s, Lane session, List<Table> collections) {
+  private void begin(Lane session, List<Table> collections) {
     samples =
         new TypeSamples(collections, sample == 0 ? OptionalLong.empty() : OptionalLong.of(sample));
     batch = samples.start();
@@ -202,7 +160,7 @@ final class TypesTab implements Tab {
       samples = null;
       return;
     }
-    more(s, session);
+    more(session);
   }
 
   private void setTypes(List<TableType> declarations) {
@@ -210,51 +168,48 @@ final class TypesTab implements Tab {
     written = null;
   }
 
-  private void more(State s, Lane session) {
+  private void more(Lane session) {
     var next = batch.next().orElseThrow();
-    asked = session.ask(
-        s.app,
+    request(
+        session,
         "sample the documents of " + next.collection(),
-        Lane.Priority.VIEW,
         samples,
         got -> {
-          asked = null;
           batch = got;
           setTypes(got.types());
           if (got.next().isPresent()) {
-            more(s, session);
+            more(session);
           } else {
             samples = null;
           }
         },
-        error -> failed(s, error, READ_FAILED));
+        this::failed);
   }
 
   /** Keep completed batches, and free the cursor before another run can start on this session. */
   void stop(State s) {
-    if (asked == null) {
+    if (!cancelRequest()) {
       return;
     }
-    asked.cancel();
-    asked = null;
     stopped = true;
     // Stopping before the first result says nothing about whether the collection is empty.
     setTypes(batch == null || batch.types().isEmpty() ? null : batch.types());
     var cancelled = samples;
     samples = null;
-    if (cancelled != null && lane != null) {
-      lane.ask(
-          s.app,
-          "free the sample's cursor",
-          Lane.Priority.VIEW,
-          _ -> {
-            cancelled.close();
-            return true;
-          },
-          _ -> {},
-          _ -> {
-            // The server frees it as the session ends, or after its own timeout.
-          });
+    if (cancelled != null) {
+      currentLane()
+          .ifPresent(lane -> lane.ask(
+              s.app,
+              "free the sample's cursor",
+              Lane.Priority.VIEW,
+              _ -> {
+                cancelled.close();
+                return true;
+              },
+              _ -> {},
+              _ -> {
+                // The server frees it as the session ends, or after its own timeout.
+              }));
     }
   }
 
@@ -264,33 +219,19 @@ final class TypesTab implements Tab {
       return;
     }
     sample = chosen;
-    if (found != null || asked != null) {
+    if (found != null || busy()) {
       stop(s);
       read(s);
     }
   }
 
-  private void failed(State s, Exception error, String title) {
-    asked = null;
+  private void failed(Exception error) {
     samples = null;
     if (error instanceof InterruptedException) {
       return; // cancelled, or its session ended under it
     }
-    problem = new Problem(title, detail(error));
-    if (lane != null && lane.broken()) {
-      closeSession(s); // the next read opens a session anew
-    }
-  }
-
-  // The server's words, withheld where they hold the password.
-  private String detail(Exception error) {
-    return ConsoleTab.words(
-        password,
-        switch (error) {
-          case QueryException q -> q.detail().isEmpty() ? q.failure().toString() : q.detail();
-          case ConnectionException c -> c.detail().isEmpty() ? c.failure().toString() : c.detail();
-          default -> error.getMessage() == null ? error.toString() : error.getMessage();
-        });
+    problem = new Problem(READ_FAILED, detail(error));
+    discardBroken();
   }
 
   /** The declarations as the user's TypeScript settings write them now; empty before the read. */
@@ -411,34 +352,26 @@ final class TypesTab implements Tab {
     });
   }
 
-  /** Its session ends, as its connection was disconnected or changed; what was read stays. */
-  void end(State s) {
-    if (asked != null) {
-      asked.cancel();
-      asked = null;
+  @Override
+  void disconnecting() {
+    if (busy()) {
       stopped = samples != null;
     }
     samples = null; // its cursor goes with the session
-    closeSession(s);
   }
 
-  private void closeSession(State s) {
-    if (lane != null) {
-      s.close(lane, id, password, "the types' session");
-      lane = null;
-      Arrays.fill(password, '\0');
-      password = null;
-    }
+  @Override
+  public void connectedManaged(State s) {
+    read(s);
   }
 
   @Override
   public void close() {
-    closed = true;
     if (saving != null) {
       saving.cancel();
       saving = null;
     }
-    end(state);
+    super.close();
   }
 
   // The view
@@ -506,11 +439,11 @@ final class TypesTab implements Tab {
   }
 
   private El refreshButton(State s) {
-    if (asked != null && documents(s)) {
+    if (busy() && documents(s)) {
       return button(SECONDARY, "Stop", () -> stop(s), Button.options().icon(Symbol.STOP))
           .key("types-stop");
     }
-    Runnable reads = asked == null && s.catalog.connected(id) ? () -> read(s) : null;
+    Runnable reads = !busy() && s.catalog.connected(id) ? () -> read(s) : null;
     return button(SECONDARY, "Refresh", reads, Button.options().icon(Symbol.ARROW_CLOCKWISE))
         .key("types-refresh");
   }
@@ -557,7 +490,7 @@ final class TypesTab implements Tab {
   // The declarations, or what is read meanwhile, or that there is nothing to declare.
   private El body(State s, App<State> app) {
     if (found == null) {
-      if (asked == null) {
+      if (!busy()) {
         return col().grow(1).key("types-none");
       }
       var reading =
@@ -606,7 +539,7 @@ final class TypesTab implements Tab {
   // How many tables and views, or collections, are declared, in which language.
   private String summary(State s) {
     if (found == null) {
-      if (asked != null) {
+      if (busy()) {
         return "Reading…";
       }
       return stopped ? "Stopped" : "";

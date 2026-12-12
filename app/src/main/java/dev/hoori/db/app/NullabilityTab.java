@@ -29,7 +29,6 @@ import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
-import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.nullability.CheckOptions;
 import dev.hoori.db.core.nullability.ColumnInfo;
 import dev.hoori.db.core.nullability.TableCandidate;
@@ -41,7 +40,6 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -55,7 +53,7 @@ import java.util.UUID;
  * by default, and checks chosen tables one after another with per-statement timeouts, progress, and
  * immediate cancel.
  */
-final class NullabilityTab implements Tab {
+final class NullabilityTab extends BrowsingTab {
 
   static final String TITLE = "Check NOT NULL";
 
@@ -115,7 +113,6 @@ final class NullabilityTab implements Tab {
   /** Target resolved for File menu / command palette invocation. */
   record Target(UUID id, Container container, Optional<Table> table) {}
 
-  final UUID id;
   final Container container;
   final Optional<Table> table;
 
@@ -133,8 +130,7 @@ final class NullabilityTab implements Tab {
   boolean checked;
   boolean cancelled;
   boolean tried;
-  Lane.Asked asked;
-  private Lane.Asked checking;
+  private boolean checking;
   private String asking;
   Problem problem;
 
@@ -143,14 +139,8 @@ final class NullabilityTab implements Tab {
   private final GridColumns tableWidths = new GridColumns();
   private final GridColumns resultWidths = new GridColumns();
 
-  private Lane lane;
-  private char[] password;
-  private boolean closed;
-  private final State state;
-
   private NullabilityTab(State state, UUID id, Container container, Optional<Table> table) {
-    this.state = state;
-    this.id = id;
+    super(state, id, container.database().name(), "the NOT NULL check session");
     this.container = container;
     this.table = table;
   }
@@ -169,7 +159,7 @@ final class NullabilityTab implements Tab {
     var targetGroup = group == null ? s.tabs.main().active() : group;
     var tab = new NullabilityTab(s, id, container, table);
     s.tabs.add(targetGroup, targetGroup.tabs().size(), tab);
-    tab.readTables(s);
+    tab.readTables();
     return tab;
   }
 
@@ -238,89 +228,34 @@ final class NullabilityTab implements Tab {
         : tbl.name();
   }
 
-  boolean busy() {
-    return asked != null;
-  }
-
-  // Self-managed Tab hooks
-
   @Override
-  public UUID managedConnection() {
-    return id;
-  }
-
-  @Override
-  public void endManaged(State s) {
-    end(s);
-  }
-
-  @Override
-  public void connectedManaged(State s, UUID connectedId) {
-    if (id.equals(connectedId) && candidates == null) {
-      readTables(s);
+  public void connectedManaged(State s) {
+    if (candidates == null) {
+      readTables();
     }
   }
 
   @Override
-  public void close() {
-    closed = true;
-    end(state);
-  }
-
-  // Session management
-
-  private Optional<Lane> lane(State s) {
-    if (lane != null && lane.broken()) {
-      closeSession(s);
-    }
-    if (lane == null && !closed) {
-      var session = s.catalog.browsingSession(s, id, container.database().name());
-      if (session == null) {
-        return Optional.empty();
-      }
-      password = session.password();
-      lane = session.lane();
-    }
-    return Optional.ofNullable(lane);
-  }
-
-  void end(State s) {
-    if (asked != null) {
-      cancelled |= asked == checking;
-      asked.cancel();
-      asked = null;
-      checking = null;
-    }
-    closeSession(s);
-  }
-
-  private void closeSession(State s) {
-    if (lane != null) {
-      s.close(lane, id, password, "the NOT NULL check session");
-      lane = null;
-      Arrays.fill(password, '\0');
-      password = null;
-    }
+  void disconnecting() {
+    stopChecking();
   }
 
   // Actions
 
-  void readTables(State s) {
-    if (asked != null) {
+  private void readTables() {
+    if (busy()) {
       return;
     }
-    lane(s).ifPresent(session -> {
+    lane().ifPresent(session -> {
       problem = null;
       tried = false;
       asking = "Reading catalog metadata of " + place() + "…";
       var named = table.map(Table::name);
-      asked = session.ask(
-          s.app,
+      request(
+          session,
           "read nullability candidates of " + place(),
-          Lane.Priority.VIEW,
           link -> link.nullabilityCandidates(container, named),
           read -> {
-            asked = null;
             candidates = read;
             chosen = new boolean[read.size()];
             tableStatus.clear();
@@ -331,7 +266,7 @@ final class NullabilityTab implements Tab {
             }
             tableSelection.reset();
           },
-          error -> reportFailure(s, error, "Could not read tables"));
+          this::reportFailure);
     });
   }
 
@@ -389,12 +324,12 @@ final class NullabilityTab implements Tab {
     return list;
   }
 
-  void startCheck(State s) {
-    if (asked != null) {
+  private void startCheck() {
+    if (busy()) {
       return;
     }
     if (candidates == null) {
-      readTables(s);
+      readTables();
       return;
     }
     var selected = chosenTables();
@@ -403,7 +338,7 @@ final class NullabilityTab implements Tab {
       return;
     }
     tried = false;
-    lane(s).ifPresent(session -> {
+    lane().ifPresent(session -> {
       problem = null;
       checked = true;
       cancelled = false;
@@ -416,33 +351,31 @@ final class NullabilityTab implements Tab {
       }
       var options =
           new CheckOptions(timeout.duration, ignoreStatistics, CheckOptions.DEFAULT_PROBE_LIMIT);
-      nextTable(s, session, options);
+      nextTable(session, options);
     });
   }
 
-  private void nextTable(State s, Lane session, CheckOptions options) {
+  private void nextTable(Lane session, CheckOptions options) {
     if (done >= queue.size()) {
-      asked = null;
-      checking = null;
+      checking = false;
       return;
     }
     var current = queue.get(done);
     tableStatus.put(current.table(), "Checking…");
     asking =
         "Checking " + tableName(current.table()) + " (" + (done + 1) + " of " + queue.size() + ")…";
-    checking = session.ask(
-        s.app,
+    checking = true;
+    request(
+        session,
         "check nullability of " + tableName(current.table()),
-        Lane.Priority.VIEW,
         link -> link.checkNullability(current, options),
         outcome -> {
           results.addAll(outcome.results());
           tableStatus.put(current.table(), statusOf(outcome));
           done++;
-          nextTable(s, session, options);
+          nextTable(session, options);
         },
-        error -> failedCheck(s, current, error));
-    asked = checking;
+        this::reportFailure);
   }
 
   private static String statusOf(TableOutcome outcome) {
@@ -459,14 +392,14 @@ final class NullabilityTab implements Tab {
   }
 
   void cancel() {
-    if (asked == null) {
-      return;
+    if (cancelRequest()) {
+      stopChecking();
     }
-    boolean wasChecking = asked == checking;
-    asked.cancel();
-    asked = null;
-    checking = null;
-    if (wasChecking) {
+  }
+
+  private void stopChecking() {
+    if (checking) {
+      checking = false;
       cancelled = true;
       for (int i = done; i < queue.size(); i++) {
         tableStatus.put(queue.get(i).table(), CANCELLED);
@@ -474,47 +407,25 @@ final class NullabilityTab implements Tab {
     }
   }
 
-  private void failedCheck(State s, TableCandidate current, Exception error) {
+  private void reportFailure(Exception error) {
     if (error instanceof InterruptedException
         || (error instanceof QueryException qe
             && qe.failure() == QueryException.Failure.CANCELLED)) {
-      asked = null;
-      checking = null;
-      cancelled = true;
-      for (int i = done; i < queue.size(); i++) {
-        tableStatus.put(queue.get(i).table(), CANCELLED);
+      stopChecking();
+      return;
+    }
+    var title = "Could not read tables";
+    if (checking) {
+      checking = false;
+      var current = queue.get(done).table();
+      title = "Check failed on " + tableName(current);
+      tableStatus.put(current, FAILED);
+      for (int i = done + 1; i < queue.size(); i++) {
+        tableStatus.put(queue.get(i).table(), "Not checked");
       }
-      return;
-    }
-    tableStatus.put(current.table(), FAILED);
-    for (int i = done + 1; i < queue.size(); i++) {
-      tableStatus.put(queue.get(i).table(), "Not checked");
-    }
-    reportFailure(s, error, "Check failed on " + tableName(current.table()));
-  }
-
-  private void reportFailure(State s, Exception error, String title) {
-    asked = null;
-    checking = null;
-    if (error instanceof InterruptedException
-        || (error instanceof QueryException qe
-            && qe.failure() == QueryException.Failure.CANCELLED)) {
-      return;
     }
     problem = new Problem(title, detail(error));
-    if (lane != null && lane.broken()) {
-      closeSession(s);
-    }
-  }
-
-  private String detail(Exception error) {
-    return ConsoleTab.words(
-        password,
-        switch (error) {
-          case QueryException q -> q.detail().isEmpty() ? q.failure().toString() : q.detail();
-          case ConnectionException c -> c.detail().isEmpty() ? c.failure().toString() : c.detail();
-          default -> error.getMessage() == null ? error.toString() : error.getMessage();
-        });
+    discardBroken();
   }
 
   // View
@@ -523,7 +434,7 @@ final class NullabilityTab implements Tab {
     Theme t = Theme.CURRENT.get();
     var profile = s.profile(id);
     String where = profile == null ? place() : State.name(profile) + ": " + place();
-    El top = Card.toolbar(where, null, actions(s, t).toArray(El[]::new));
+    El top = Card.toolbar(where, null, actions(t).toArray(El[]::new));
     El line = ConnectionColors.line(s.color(id));
     El content =
         col().grow(1).minSize(0, 0).child(top).child(line == null ? Divider.divider() : line);
@@ -536,7 +447,7 @@ final class NullabilityTab implements Tab {
     return content.child(Card.footer(count, footer(t)).key("footer"));
   }
 
-  private List<El> actions(State s, Theme t) {
+  private List<El> actions(Theme t) {
     var controls = new ArrayList<El>();
     controls.add(Select.select(TIMEOUTS, timeout, x -> x.label, timeoutMenu, x -> timeout = x)
         .key("timeout")
@@ -545,16 +456,16 @@ final class NullabilityTab implements Tab {
     controls.add(Checkbox.checkbox(
             ignoreStatistics,
             "Re-check statistics",
-            asked == null ? () -> ignoreStatistics = !ignoreStatistics : null)
+            !busy() ? () -> ignoreStatistics = !ignoreStatistics : null)
         .key("ignore-stats"));
     controls.add(
-        asked != null
+        busy()
             ? button(SECONDARY, "Cancel", this::cancel, Button.options().icon(Symbol.DISMISS))
                 .key("cancel")
             : button(
                     PRIMARY,
                     "Check",
-                    () -> startCheck(s),
+                    this::startCheck,
                     Button.options().icon(Symbol.CHECKMARK_CIRCLE))
                 .key("check"));
     return controls;
@@ -590,7 +501,7 @@ final class NullabilityTab implements Tab {
 
   private El body(State s, App<State> app, Theme t) {
     if (candidates == null) {
-      if (asked != null) {
+      if (busy()) {
         return col()
             .grow(1)
             .center()
@@ -605,7 +516,7 @@ final class NullabilityTab implements Tab {
               Symbol.TABLE,
               "No tables read",
               "Tables and catalog metadata of " + place() + " are read before checking.",
-              button(SECONDARY, "Read tables", () -> readTables(s)).key("read-tables"))
+              button(SECONDARY, "Read tables", this::readTables).key("read-tables"))
           .key("no-tables");
     }
     return col()
@@ -622,7 +533,7 @@ final class NullabilityTab implements Tab {
     var columns = new ArrayList<DataGrid.Column>();
     columns.add(w.column(0, "Check", 4, LEFT, shown, _ -> "").view(i -> {
       var c = shown.get(i);
-      boolean canToggle = asked == null && !c.columns().isEmpty();
+      boolean canToggle = !busy() && !c.columns().isEmpty();
       return Checkbox.checkbox(
               i < chosen.length && chosen[i],
               canToggle
@@ -669,14 +580,14 @@ final class NullabilityTab implements Tab {
                 .key("sizes")
                 .grow(1)
                 .ellipsis())
-            .child(button(SECONDARY, "All", asked == null ? () -> chooseAll(true) : null)
-                .key("all-tables"))
-            .child(button(SECONDARY, "None", asked == null ? () -> chooseAll(false) : null)
+            .child(
+                button(SECONDARY, "All", !busy() ? () -> chooseAll(true) : null).key("all-tables"))
+            .child(button(SECONDARY, "None", !busy() ? () -> chooseAll(false) : null)
                 .key("no-tables"))
             .child(button(
                     SECONDARY,
                     "Refresh",
-                    asked == null ? () -> readTables(s) : null,
+                    !busy() ? this::readTables : null,
                     Button.options().icon(Symbol.ARROW_CLOCKWISE))
                 .key("refresh-tables")))
         .child(DataGrid.dataGrid(columns, shown.size(), options)
@@ -720,7 +631,7 @@ final class NullabilityTab implements Tab {
               .key("empty-results")
               .child(Label.label(
                   Label.Variant.MUTED,
-                  asked != null ? "Checking tables…" : "No columns match this filter.")));
+                  busy() ? "Checking tables…" : "No columns match this filter.")));
     }
     var h = resultWidths.size(5);
     var columns = new ArrayList<DataGrid.Column>();
@@ -865,7 +776,7 @@ final class NullabilityTab implements Tab {
   }
 
   private String summary() {
-    if (asked != null && asking != null) {
+    if (busy() && asking != null) {
       return asking;
     }
     if (!checked) {
@@ -881,7 +792,7 @@ final class NullabilityTab implements Tab {
   }
 
   private El[] footer(Theme t) {
-    if (asked != null && checking != null && !queue.isEmpty() && done < queue.size()) {
+    if (checking && !queue.isEmpty() && done < queue.size()) {
       return new El[] {
         Progress.labeled(asking, (double) done / queue.size(), done + " of " + queue.size())
             .key("progress")

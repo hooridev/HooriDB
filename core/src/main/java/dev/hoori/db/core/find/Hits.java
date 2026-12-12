@@ -40,24 +40,28 @@ public record Hits(Table table, List<String> searched, List<Hit> columns, boolea
     return new Hits(table, List.of(), List.of(), false);
   }
 
+  /** A condition in server projection order. Only document hits need a saved filter. */
+  interface Searched {
+    String name();
+
+    default Optional<String> filter() {
+      return Optional.empty();
+    }
+  }
+
   /**
    * The hits of the columns searched, by the counts of each, in their order, of the rows that
    * matched, which may be more than {@link Search#LIMIT}; a column without one is left out.
    */
-  static Hits of(Table table, List<String> searched, int[] counts, int matched) {
-    return of(table, searched, null, counts, matched);
-  }
-
-  /** As {@link #of(Table, List, int[], int)}, each column with the filter that counted it. */
-  static Hits of(
-      Table table, List<String> searched, List<String> filters, int[] counts, int matched) {
+  static Hits of(Table table, List<? extends Searched> fields, int[] counts, int matched) {
     var hits = new ArrayList<Hit>();
     for (int i = 0; i < counts.length; i++) {
       if (counts[i] > 0) {
-        var filter = filters == null ? Optional.<String>empty() : Optional.of(filters.get(i));
-        hits.add(new Hit(searched.get(i), counts[i], filter));
+        var field = fields.get(i);
+        hits.add(new Hit(field.name(), counts[i], field.filter()));
       }
     }
-    return new Hits(table, searched, hits, matched > Search.LIMIT);
+    return new Hits(
+        table, fields.stream().map(Searched::name).toList(), hits, matched > Search.LIMIT);
   }
 }

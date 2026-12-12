@@ -2,17 +2,11 @@ package dev.hoori.db.core.find;
 
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Container;
-import dev.hoori.db.core.catalog.Database;
-import dev.hoori.db.core.catalog.Schema;
-import dev.hoori.db.core.catalog.Table;
-import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.dialect.FindDialect.Holds;
-import dev.hoori.db.core.dialect.FindDialect.Scope;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
@@ -23,12 +17,8 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalLong;
 
 /**
  * Searches a server of SQL, on a connection the caller does not use for anything else meanwhile:
@@ -46,10 +36,6 @@ public final class Finder {
 
   private Finder() {}
 
-  private interface Row {
-    void read(ResultSet rows) throws SQLException;
-  }
-
   /**
    * The tables, views and columns of the container whose names match, the views whose queries,
    * and the routines and triggers whose names or definitions match: by kind, then as the server
@@ -59,104 +45,7 @@ public final class Finder {
   public static List<Found> objects(
       Connection connection, Provider provider, Container scope, Search search)
       throws QueryException {
-    var find = provider.dialect().find();
-    var matching = search.compiled();
-    var found = new ArrayList<Found>();
-    var listed = tables(connection, provider, scope);
-    var tables = new HashMap<String, Table>();
-    listed.forEach((key, each) -> tables.put(key, each.table()));
-    for (var each : listed.values()) {
-      var table = each.table();
-      matching
-          .in(table.name())
-          .ifPresent(at -> found.add(new Found(
-              table.kind() == Table.Kind.VIEW ? Found.Kind.VIEW : Found.Kind.TABLE,
-              table.container(),
-              table,
-              table.name(),
-              false,
-              null,
-              at.start(),
-              at.end())));
-    }
-    for (var column : columns(connection, provider, scope, tables)) {
-      matching
-          .in(column.name())
-          .ifPresent(at -> found.add(new Found(
-              Found.Kind.COLUMN,
-              column.table().container(),
-              column.table(),
-              column.name(),
-              false,
-              null,
-              at.start(),
-              at.end())));
-    }
-    query(connection, provider, scope, find.views(scope(provider, scope)), rows -> {
-      var container = container(provider, scope, rows.getString(1));
-      var view = tables.getOrDefault(
-          key(container.name(), rows.getString(2)),
-          new Table(container, rows.getString(2), Table.Kind.VIEW));
-      var definition = rows.getString(3);
-      matching
-          .in(definition)
-          .ifPresent(at -> found.add(new Found(
-              Found.Kind.VIEW,
-              container,
-              view,
-              view.name(),
-              true,
-              definition,
-              at.start(),
-              at.end())));
-    });
-    query(connection, provider, scope, find.routines(scope(provider, scope)), rows -> {
-      var kind = "p".equals(rows.getString(3)) ? Found.Kind.PROCEDURE : Found.Kind.FUNCTION;
-      definition(
-          found,
-          matching,
-          kind,
-          container(provider, scope, rows.getString(1)),
-          null,
-          rows.getString(2),
-          rows.getString(4));
-    });
-    query(connection, provider, scope, find.triggers(scope(provider, scope)), rows -> {
-      var container = container(provider, scope, rows.getString(1));
-      var table = tables.getOrDefault(
-          key(container.name(), rows.getString(2)),
-          new Table(container, rows.getString(2), Table.Kind.TABLE));
-      definition(
-          found,
-          matching,
-          Found.Kind.TRIGGER,
-          container,
-          table,
-          rows.getString(3),
-          rows.getString(4));
-    });
-    return List.copyOf(found);
-  }
-
-  // A routine or trigger: by its name where that matches, else by its definition.
-  private static void definition(
-      List<Found> found,
-      Search.Compiled search,
-      Found.Kind kind,
-      Container container,
-      Table table,
-      String name,
-      String definition) {
-    var byName = search.in(name);
-    if (byName.isPresent()) {
-      var at = byName.get();
-      found.add(new Found(kind, container, table, name, false, definition, at.start(), at.end()));
-      return;
-    }
-    search
-        .in(definition)
-        .ifPresent(at -> found.add(
-            new Found(kind, container, table, name, true, definition, at.start(), at.end())));
+    return new SearchCatalog(connection, provider, scope).objects(search);
   }
 
   /**
@@ -166,66 +55,16 @@ public final class Finder {
    */
   public static List<Candidate> candidates(
       Connection connection, Provider provider, Container scope) throws QueryException {
-    var listed = tables(connection, provider, scope);
-    var tables = new HashMap<String, Table>();
-    listed.forEach((key, each) -> tables.put(key, each.table()));
-    var columns = new HashMap<Table, List<Column>>();
-    for (var column : columns(connection, provider, scope, tables)) {
-      columns.computeIfAbsent(column.table(), t -> new ArrayList<>()).add(column);
-    }
-    var candidates = new ArrayList<Candidate>();
-    for (var each : listed.values()) {
-      if (each.part()) {
-        continue;
-      }
-      candidates.add(new Candidate(
-          each.table(), each.rows(), each.bytes(), columns.getOrDefault(each.table(), List.of())));
-    }
-    return List.copyOf(candidates);
-  }
-
-  // A table as the server lists it, with its estimates and whether another listed reads its rows.
-  private record Listed(Table table, OptionalLong rows, OptionalLong bytes, boolean part) {}
-
-  // The tables of the container, by schema and name, in the server's order.
-  private static Map<String, Listed> tables(
-      Connection connection, Provider provider, Container scope) throws QueryException {
-    var tables = new LinkedHashMap<String, Listed>();
-    var sql = provider.dialect().find().tables(scope(provider, scope));
-    query(connection, provider, scope, sql, rows -> {
-      var container = container(provider, scope, rows.getString(1));
-      var table = new Table(container, rows.getString(2), kind(rows.getString(3)));
-      tables.put(
-          key(container.name(), table.name()),
-          new Listed(table, optional(rows, 4), optional(rows, 5), rows.getBoolean(6)));
-    });
-    return tables;
-  }
-
-  private static OptionalLong optional(ResultSet rows, int column) throws SQLException {
-    long value = rows.getLong(column);
-    return rows.wasNull() || value < 0 ? OptionalLong.empty() : OptionalLong.of(value);
-  }
-
-  // The columns of the tables of the container; a column of a table the tables did not list, as
-  // one made meanwhile, is left out.
-  private static List<Column> columns(
-      Connection connection, Provider provider, Container scope, Map<String, Table> tables)
-      throws QueryException {
-    var columns = new ArrayList<Column>();
-    var sql = provider.dialect().find().columns(scope(provider, scope));
-    query(connection, provider, scope, sql, rows -> {
-      var table =
-          tables.get(key(container(provider, scope, rows.getString(1)).name(), rows.getString(2)));
-      if (table != null) {
-        columns.add(new Column(table, rows.getString(3), rows.getString(4), true, 0));
-      }
-    });
-    return columns;
+    return new SearchCatalog(connection, provider, scope).candidates();
   }
 
   // A condition on a column, with its values written in as the server reads them.
-  private record Condition(Column column, String sql) {}
+  private record Condition(Column column, String sql) implements Hits.Searched {
+    @Override
+    public String name() {
+      return column.name();
+    }
+  }
 
   /**
    * The columns of the table that a search for the value reads, as {@link #search} does: those of
@@ -312,7 +151,7 @@ public final class Finder {
     if (conditions.isEmpty()) {
       return Hits.none(table);
     }
-    requireConnectedTo(connection, provider, table.container().database());
+    SearchCatalog.requireConnectedTo(connection, provider, table.container().database());
     var each = conditions.stream().map(Condition::sql).toList();
     var sql = "SELECT " + String.join(", ", each) + " FROM " + Rows.qualified(provider, table)
         + " WHERE " + String.join(" OR ", each) + " LIMIT " + (Search.LIMIT + 1);
@@ -327,8 +166,7 @@ public final class Finder {
             return count(rows, counts);
           }
         }));
-    var names = conditions.stream().map(c -> c.column().name()).toList();
-    return Hits.of(table, names, counts, read);
+    return Hits.of(table, conditions, counts, read);
   }
 
   // The rows read, up to one more than the limit, with how many of those within it matched in
@@ -359,81 +197,5 @@ public final class Finder {
     var columns =
         candidate.columns().stream().filter(c -> c.name().equals(column)).toList();
     return conditions(provider, columns, search, others).stream().findFirst().map(Condition::sql);
-  }
-
-  private static Table.Kind kind(String kind) {
-    return switch (kind) {
-      case "v", "m" -> Table.Kind.VIEW;
-      case "f" -> Table.Kind.FOREIGN;
-      default -> Table.Kind.TABLE;
-    };
-  }
-
-  private static String key(String container, String table) {
-    return container + "\0" + table;
-  }
-
-  private static boolean hasSchemas(Provider provider) {
-    return provider.supports(Capability.SCHEMAS, ServerVersion.UNKNOWN);
-  }
-
-  // A database stands for its schemas where the provider has them.
-  private static Scope scope(Provider provider, Container container) {
-    return container instanceof Database && hasSchemas(provider)
-        ? Scope.USER_SCHEMAS
-        : Scope.CONTAINER;
-  }
-
-  // The container of an object a query gave: the scope itself, or the schema it names in the
-  // database that stands for its schemas, which is none of the server's own.
-  private static Container container(Provider provider, Container scope, String schema) {
-    return scope instanceof Database d && scope(provider, scope) == Scope.USER_SCHEMAS
-        ? new Schema(d, schema, false)
-        : scope;
-  }
-
-  private static void query(
-      Connection connection, Provider provider, Container scope, String sql, Row row)
-      throws QueryException {
-    requireConnectedTo(connection, provider, scope.database());
-    boolean parameter = scope(provider, scope) == Scope.CONTAINER;
-    Journal.sql(
-        provider,
-        Purpose.SEARCH,
-        sql,
-        rows -> Outcome.rows(rows),
-        () -> Query.run(connection, provider, sql, statement -> {
-          if (parameter) {
-            statement.setString(1, scope.name());
-          }
-          try (var rows = statement.executeQuery()) {
-            long read = 0;
-            while (rows.next()) {
-              row.read(rows);
-              read++;
-            }
-            return read;
-          }
-        }));
-  }
-
-  // A connection to one database would read its own database's objects in place of the ones
-  // asked about.
-  private static void requireConnectedTo(
-      Connection connection, Provider provider, Database database) throws QueryException {
-    if (!provider.supports(Capability.CONNECTION_PER_DATABASE, ServerVersion.UNKNOWN)) {
-      return;
-    }
-    String current;
-    try {
-      current = provider.dialect().connecting().catalog(connection);
-    } catch (SQLException e) {
-      throw Query.failure(connection, provider, e);
-    }
-    if (!database.name().equals(current)) {
-      throw QueryException.of(
-          QueryException.Failure.OTHER,
-          "asked about " + database.name() + ", connected to " + current);
-    }
   }
 }

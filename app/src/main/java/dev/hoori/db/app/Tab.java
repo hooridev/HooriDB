@@ -15,12 +15,9 @@ sealed interface Tab
         SyncTab,
         RoutineTab,
         ViewTab,
-        FindTab,
         TransferTab,
-        TypesTab,
-        DiagramTab,
-        AgentsTab,
-        NullabilityTab {
+        BrowsingTab,
+        AgentsTab {
 
   /** The tab was closed: what it has under way ends, and nothing of it arrives any more. */
   void close();
@@ -39,12 +36,12 @@ sealed interface Tab
   }
 
   /** Ends any session held by a self-managed tab, on disconnect or exit. */
-  default void endManaged(State s) {
+  default void endManaged() {
     // Only self-managed tabs hold sessions ended through this hook.
   }
 
   /** Notifies a self-managed tab that its connection connected anew. */
-  default void connectedManaged(State s, UUID id) {
+  default void connectedManaged(State s) {
     // Only self-managed tabs react through this hook.
   }
 }

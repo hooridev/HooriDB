@@ -1,43 +1,44 @@
 ---
 title: Check NOT NULL
-description: Find the nullable columns that hold no NULL, so you can make them NOT NULL, without scanning a table once per column.
+description: Identify nullable columns that currently contain no NULL values and see the evidence before changing a schema.
 ---
 
-Older schemas often leave columns nullable that never hold a NULL. **Check NOT NULL** finds them: for each nullable column it tells you whether the column holds a NULL today, so you know which ones you could make `NOT NULL`. This works on PostgreSQL, MySQL and MariaDB.
+**Check NOT NULL** helps you review a PostgreSQL, MySQL or MariaDB schema. It uses a separate read-only session and leaves the schema unchanged.
 
 ## Open the check
 
-- Right-click a table, a schema (PostgreSQL), or a database (MySQL, MariaDB) in Workspace and choose **Structure > Check NOT NULL**.
-- Select one of them, or have a table's rows tab in front, and choose **File > Check NOT NULL**, or run **Check NOT NULL** from the [command palette](/docs/features/command-palette).
+Right-click a table, a PostgreSQL schema, or a MySQL or MariaDB database in Workspace. Choose **Structure > Check NOT NULL**. You can also select the target or open a table's rows tab, then choose **File > Check NOT NULL** or use the [command palette](/docs/features/command-palette).
 
-The tab first lists the tables with their nullable columns and the server's estimate of their rows and size. This reads only the catalog, never a row. Views, foreign tables, generated columns, and on PostgreSQL columns whose domain is `NOT NULL` already are left out.
+The first list comes from the catalog. It shows the number of nullable columns and the estimated row count and size of each table. Views, foreign tables and generated columns are excluded, as are PostgreSQL columns whose domain already requires a value.
 
 ## Choose the tables
 
-Check the tables to look at, or use **All** and **None**. A table with more than 1,000,000 estimated rows starts unchecked, and so does one the server has not estimated yet that is larger than 256 MiB, so a large table is read only when you choose it. The line above the list adds up the rows and size of what you chose.
+Select the tables to check, or use **All** and **None**. The totals above the list help you estimate the work.
 
-Choose a **Timeout** per statement (30 s at first, or **No limit**) and press **Check**. The tables are checked one after another on a connection of their own, which only reads. The footer shows how far it is, and **Cancel** stops the statement that runs at once.
+Tables with more than 1,000,000 estimated rows start unchecked. If the row count is unknown, HooriDB leaves a table unchecked when it exceeds 256 MiB or its size is also unknown. Tables without nullable columns cannot be selected.
 
-## How it stays fast
+Set **Timeout** and press **Check**. The default is 30 seconds **per statement**, so a whole table can take longer. **No limit** removes that time limit. After a timeout, the check keeps the evidence already collected and moves to the next table.
 
-Proving that a column holds no NULL takes every row or an index. So HooriDB starts with what costs nothing and reads each table at most once, however many columns it checks:
+**Cancel** and disconnecting both stop the check. Results for completed tables stay available. Unfinished tables show **Cancelled**.
 
-1. A foreign key with `ON DELETE SET NULL` or `ON UPDATE SET NULL` blocks the column: it must stay nullable.
-2. Statistics that saw NULLs rule the column out, without reading the table. They come from a sample and may be old, as after a backfill before `ANALYZE`: turn on **Re-check statistics** to check those columns anyway.
-3. A column that leads a valid, visible B-tree index is answered by the index at once.
-4. A probe of the first 10,000 rows, which reads only whether each value is NULL, rules out more columns. A table smaller than that is settled by the probe alone.
-5. One statement counts the NULLs of all columns left in a single pass over the table.
+## How the check works
 
-Every statement goes into the [statement log](/docs/features/statement-log).
+1. A foreign key with `ON DELETE SET NULL` or `ON UPDATE SET NULL` may need to write `NULL`. HooriDB flags the affected columns.
+2. For columns without a usable index, statistics reporting nulls can rule out a column without reading its rows. Statistics may be stale. After filling in missing values, turn on **Re-check statistics** to check those columns against the current data.
+3. For columns that lead a usable B-tree index, HooriDB tests whether a null exists and distinguishes an empty table from a populated one.
+4. For the remaining columns it checks up to 10,000 rows for nulls. If the probe reads fewer rows than that, it covers the whole table.
+5. Where a full count is still needed, HooriDB compares the row count with the count of non-null values in each remaining column. The probe and full count each group up to 500 columns per query. Very wide tables can require several passes.
+
+You can inspect these queries in the [statement log](/docs/features/statement-log) under **Find**.
 
 ## Read the results
 
-Each column ends as one of these:
+Use the filters **Could be NOT NULL**, **Has NULLs** and **Blocked / Empty** to narrow the results.
 
-- **Could be NOT NULL**, found by a scan of all rows or by an index. A warning icon beside **Default** marks a column without a default: an `INSERT` that leaves it out writes NULL today and would fail once the column is `NOT NULL`.
-- **Has NULLs**, with their count from the scan, or as the probe, an index or the statistics found them.
-- **Blocked by FK (SET NULL)**.
-- **Empty table (0 rows)**: an empty table proves nothing.
-- **Timed out**, **Cancelled**, **Failed** or **Not checked**.
+- **Could be NOT NULL** means an index check or a full count found no nulls in a populated table. A warning beside **Default** marks a candidate without a default. Check whether inserts ever omit that column.
+- **Has NULLs** shows a count when available, or the evidence from an index, a probe or statistics.
+- **Blocked by FK (SET NULL)** means you need to review the foreign key action.
+- **Empty table (0 rows)** provides no evidence about future writes.
+- **Timed out**, **Cancelled**, **Failed** and **Not checked** leave the question open.
 
-Filter the list by **Could be NOT NULL**, **Has NULLs** or **Blocked / Empty**. A result holds as of the check: HooriDB cannot see whether an application still writes NULL. It writes no `ALTER` statement.
+Before adding a constraint, check how the application writes to the column. Data can change while the check runs, and even a full count cannot tell you what a future insert will do.

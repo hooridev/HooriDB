@@ -33,20 +33,16 @@ import dev.hoori.db.core.catalog.Index;
 import dev.hoori.db.core.catalog.Neighborhood;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
-import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.connection.Workspace;
-import dev.hoori.db.core.query.QueryException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -55,7 +51,7 @@ import java.util.UUID;
  * own via {@link Neighborhood}, drawn with {@link ErDiagram}, and optionally saved to the
  * workspace where depth, pinned positions and table modes autosave.
  */
-final class DiagramTab implements Tab {
+final class DiagramTab extends BrowsingTab {
 
   static final String TITLE = "ER diagram";
 
@@ -90,7 +86,6 @@ final class DiagramTab implements Tab {
   /** What File / palette "ER diagram" opens: a SQL regular table, or a schema / database. */
   record Target(UUID id, Container container, Table table) {}
 
-  final UUID id; // connection id
   UUID diagramId; // workspace diagram id, or null while unsaved
   final String database;
   final String schema; // empty when the server has no schemas
@@ -109,7 +104,6 @@ final class DiagramTab implements Tab {
   private boolean initialSelect = true;
   private int loadedDepth = -1;
 
-  Lane.Asked asked;
   private int reads;
   private int progressRead;
   private int progressTotal;
@@ -118,15 +112,9 @@ final class DiagramTab implements Tab {
   private Work exporting;
   private Path exportFile;
 
-  private Lane lane;
-  private char[] password;
-  private boolean closed;
-  private final State state;
-
   /** A tab of the diagram, bound to its workspace entry where saved, else unsaved. */
   private DiagramTab(State state, Workspace.Diagram from, boolean saved) {
-    this.state = state;
-    this.id = from.connection();
+    super(state, from.connection(), from.database(), "the ER diagram's session");
     this.diagramId = saved ? from.id() : null;
     this.database = from.database();
     this.schema = from.schema();
@@ -351,47 +339,14 @@ final class DiagramTab implements Tab {
     return schema.isEmpty() ? database : database + "." + schema;
   }
 
-  boolean busy() {
-    return asked != null;
-  }
-
   @Override
   public UUID diagramId() {
     return diagramId;
   }
 
   @Override
-  public UUID managedConnection() {
-    return id;
-  }
-
-  @Override
-  public void endManaged(State s) {
-    end(s);
-  }
-
-  @Override
-  public void connectedManaged(State s, UUID connectedId) {
-    if (id.equals(connectedId)) {
-      read(s);
-    }
-  }
-
-  // The session
-
-  private Optional<Lane> lane(State s) {
-    if (lane != null && lane.broken()) {
-      closeSession(s);
-    }
-    if (lane == null && !closed) {
-      var session = s.catalog.browsingSession(s, id, database);
-      if (session == null) {
-        return Optional.empty();
-      }
-      password = session.password();
-      lane = session.lane();
-    }
-    return Optional.ofNullable(lane);
+  public void connectedManaged(State s) {
+    read(s);
   }
 
   // Handlers
@@ -402,10 +357,7 @@ final class DiagramTab implements Tab {
     if (profile == null || profile.provider().keepsDocuments()) {
       return;
     }
-    if (asked != null) {
-      asked.cancel();
-      asked = null;
-    }
+    cancelRequest();
     // A connection changed to a server of another kind no longer fits the saved place.
     if (schema.isEmpty()
         == profile.provider().supports(Capability.SCHEMAS, ServerVersion.UNKNOWN)) {
@@ -417,7 +369,7 @@ final class DiagramTab implements Tab {
           new Problem(notFoundTitle(), place() + " is not a place on this connection's server.");
       return;
     }
-    lane(s).ifPresent(session -> ask(s, session, profile.provider()));
+    lane().ifPresent(session -> ask(s, session, profile.provider()));
   }
 
   // Asks the session for the diagram's tables, telling their progress while this read is current.
@@ -430,7 +382,7 @@ final class DiagramTab implements Tab {
     var container = targetContainer(s, id, provider, database, schema);
     var app = s.app;
     Neighborhood.Progress progress = (done, total) -> app.post(() -> {
-      if (reads == at && asked != null && !closed) {
+      if (reads == at && busy() && !closed()) {
         progressRead = done;
         progressTotal = total;
       }
@@ -438,33 +390,30 @@ final class DiagramTab implements Tab {
     boolean containerMode = wholeContainer();
     var start = containerMode ? null : new Table(container, tableName, Table.Kind.TABLE);
     int targetDepth = depth;
-    asked = session.ask(
-        app,
+    request(
+        session,
         "read the ER diagram of " + place(),
-        Lane.Priority.VIEW,
         link -> containerMode
             ? Neighborhood.read(reader(link), container, Neighborhood.CONTAINER_LIMIT, progress)
             : Neighborhood.read(reader(link), start, targetDepth, Neighborhood.LIMIT, progress),
         got -> {
-          if (reads == at && !closed) {
+          if (reads == at && !closed()) {
             loaded(got, provider);
           }
         },
         error -> {
-          if (reads == at && !closed) {
-            failed(s, error);
+          if (reads == at && !closed()) {
+            failed(error);
           }
         });
   }
 
   /** Cancels the in-flight read, returning to the previous diagram if there was one. */
   void cancel(State s) {
-    if (asked == null) {
+    if (!cancelRequest()) {
       return;
     }
     reads++;
-    asked.cancel();
-    asked = null;
     progressRead = 0;
     progressTotal = 0;
     if (found != null) {
@@ -478,7 +427,6 @@ final class DiagramTab implements Tab {
   }
 
   private void loaded(Neighborhood got, Provider provider) {
-    asked = null;
     cancelled = false;
     progressRead = 0;
     progressTotal = 0;
@@ -500,8 +448,7 @@ final class DiagramTab implements Tab {
     }
   }
 
-  private void failed(State s, Exception error) {
-    asked = null;
+  private void failed(Exception error) {
     progressRead = 0;
     progressTotal = 0;
     // A read this tab gave up tells nothing; a cancel that comes, as a server's timeout, shows.
@@ -517,9 +464,7 @@ final class DiagramTab implements Tab {
     } else {
       problem = new Problem("The ER diagram could not be read", detail(error));
     }
-    if (lane != null && lane.broken()) {
-      closeSession(s);
-    }
+    discardBroken();
   }
 
   private String notFoundTitle() {
@@ -527,17 +472,6 @@ final class DiagramTab implements Tab {
       return "Table not found";
     }
     return schema.isEmpty() ? "Database not found" : "Schema not found";
-  }
-
-  private String detail(Exception error) {
-    return ConsoleTab.words(
-        password,
-        switch (error) {
-          case CatalogException c -> c.detail().isEmpty() ? c.failure().toString() : c.detail();
-          case QueryException q -> q.detail().isEmpty() ? q.failure().toString() : q.detail();
-          case ConnectionException c -> c.detail().isEmpty() ? c.failure().toString() : c.detail();
-          default -> error.getMessage() == null ? error.toString() : error.getMessage();
-        });
   }
 
   /** Reads anew at the view as it is: a fit still running ends, so that no notice changes it. */
@@ -627,7 +561,7 @@ final class DiagramTab implements Tab {
   }
 
   private void writePng(State s, Path chosen) {
-    if (closed || found == null || found.members().isEmpty() || exporting != null) {
+    if (closed() || found == null || found.members().isEmpty() || exporting != null) {
       return;
     }
     byte[] bytes;
@@ -711,35 +645,20 @@ final class DiagramTab implements Tab {
     DiagramTab.open(s, id, table, group == null ? s.tabs.main().active() : group);
   }
 
-  /** Ends the tab's session on disconnect or exit; what was already read stays visible. */
-  void end(State s) {
+  @Override
+  void disconnecting() {
     reads++;
-    if (asked != null) {
-      asked.cancel();
-      asked = null;
-    }
     progressRead = 0;
     progressTotal = 0;
-    closeSession(s);
-  }
-
-  private void closeSession(State s) {
-    if (lane != null) {
-      s.close(lane, id, password, "the ER diagram's session");
-      lane = null;
-      Arrays.fill(password, '\0');
-      password = null;
-    }
   }
 
   @Override
   public void close() {
-    closed = true;
     if (exporting != null) {
       exporting.cancel();
       exporting = null;
     }
-    end(state);
+    super.close();
   }
 
   // Mapping between core catalog/workspace records and ErDiagram records
@@ -920,7 +839,7 @@ final class DiagramTab implements Tab {
     }
     content.child(body(s, t));
     El count = Label.label(Label.Variant.MUTED, summary()).key("count").ellipsis();
-    boolean showZoom = asked == null && found != null && !found.members().isEmpty();
+    boolean showZoom = !busy() && found != null && !found.members().isEmpty();
     El footer = showZoom ? Card.footer(count, zoomControls(t)) : Card.footer(count);
     return content.child(footer.key("footer"));
   }
@@ -1008,7 +927,7 @@ final class DiagramTab implements Tab {
     if (problem != null) {
       list.add(problemCallout(s));
     }
-    if (asked == null) {
+    if (!busy()) {
       addScopeNotices(list);
     }
     return list;
@@ -1093,7 +1012,7 @@ final class DiagramTab implements Tab {
       return EmptyState.emptyState(Symbol.PLUG_DISCONNECTED, GONE_TITLE, GONE_TEXT, null)
           .key("diagram-gone");
     }
-    if (asked != null) {
+    if (busy()) {
       var reading = "Reading the ER diagram of " + place() + "…";
       var box = col()
           .grow(1)
@@ -1138,7 +1057,7 @@ final class DiagramTab implements Tab {
   }
 
   private String summary() {
-    if (asked != null) {
+    if (busy()) {
       return progressTotal > 0 ? progressText() : "Reading…";
     }
     if (found == null) {

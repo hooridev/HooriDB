@@ -54,25 +54,12 @@ public final class DocumentFinder {
     var found = new ArrayList<Found>();
     var collections = collections(session, database);
     for (var collection : collections) {
-      matching
-          .in(collection.name())
-          .ifPresent(at -> found.add(new Found(
-              collection.kind() == Table.Kind.VIEW ? Found.Kind.VIEW : Found.Kind.TABLE,
-              database,
-              collection,
-              collection.name(),
-              false,
-              null,
-              at.start(),
-              at.end())));
+      Found.namedTable(matching, collection).ifPresent(found::add);
     }
     for (var collection : collections) {
       var documents = readable(() -> sample(session, collection));
       for (var path : fields(documents.orElse(List.of())).keySet()) {
-        matching
-            .in(path)
-            .ifPresent(at -> found.add(new Found(
-                Found.Kind.COLUMN, database, collection, path, false, null, at.start(), at.end())));
+        Found.namedColumn(matching, collection, path).ifPresent(found::add);
       }
     }
     return List.copyOf(found);
@@ -136,6 +123,13 @@ public final class DocumentFinder {
     NUMBER
   }
 
+  record Field(String name, Document condition) implements Hits.Searched {
+    @Override
+    public Optional<String> filter() {
+      return Optional.of(Shell.compact(condition));
+    }
+  }
+
   /**
    * Searches the collection: a sample of its documents names the fields, by their paths, that hold
    * text, or numbers where the text is one; then one aggregation, of the documents where any of
@@ -149,17 +143,12 @@ public final class DocumentFinder {
     var collection = candidate.table();
     var fields = fields(sample(session, collection));
     var number = search.number();
-    var searched = new ArrayList<String>();
-    var conditions = new ArrayList<Document>();
-    var filters = new ArrayList<String>();
-    fields.forEach((path, held) -> condition(path, held, search, number).ifPresent(condition -> {
-      searched.add(path);
-      conditions.add(condition);
-      filters.add(Shell.compact(condition));
-    }));
+    var searched = new ArrayList<Field>();
+    fields.forEach((path, held) -> field(path, held, search, number).ifPresent(searched::add));
     if (searched.isEmpty()) {
       return Hits.none(collection);
     }
+    var conditions = searched.stream().map(Field::condition).toList();
     var facets = new ArrayList<Object>(List.of(MATCHED, Document.array(count())));
     for (int i = 0; i < conditions.size(); i++) {
       facets.add("f" + i);
@@ -182,7 +171,7 @@ public final class DocumentFinder {
         counts[i] = count(reply.get("f" + i));
       }
     }
-    return Hits.of(collection, searched, filters, counts, matched);
+    return Hits.of(collection, searched, counts, matched);
   }
 
   private static Document count() {
@@ -201,9 +190,9 @@ public final class DocumentFinder {
 
   // The condition on the field: $regex for text, equality for a number; empty where it holds
   // neither that can match.
-  private static Optional<Document> condition(
+  static Optional<Field> field(
       String path, Set<Held> held, Search search, Optional<BigDecimal> number) {
-    var conditions = new ArrayList<Object>();
+    var conditions = new ArrayList<Document>();
     if (held.contains(Held.TEXT)) {
       conditions.add(text(path, search));
     }
@@ -212,23 +201,14 @@ public final class DocumentFinder {
     }
     return switch (conditions.size()) {
       case 0 -> Optional.empty();
-      case 1 -> Optional.of((Document) conditions.getFirst());
-      default -> Optional.of(Document.of("$or", Document.array(conditions)));
+      case 1 -> Optional.of(new Field(path, conditions.getFirst()));
+      default -> Optional.of(new Field(path, Document.of("$or", Document.array(conditions))));
     };
   }
 
   private static Document text(String path, Search search) {
     var regex = Document.of("$regex", regex(search));
     return Document.of(path, search.caseSensitive() ? regex : regex.with("$options", "i"));
-  }
-
-  /**
-   * The filter that finds the documents whose value in the field matches as the field's values
-   * held it, as a document of the shell: as text, and as a number where the text is one that a
-   * number of the server's can be; empty where it holds neither that can match.
-   */
-  static Optional<String> filter(String path, Set<Held> held, Search search) {
-    return condition(path, held, search, search.number()).map(Shell::compact);
   }
 
   // The search as a pattern of the server's: a text as itself.
@@ -303,7 +283,7 @@ public final class DocumentFinder {
   }
 
   private static void held(String path, Object value, Map<String, Set<Held>> fields) {
-    var held = fields.computeIfAbsent(path, p -> new LinkedHashSet<>());
+    var held = fields.computeIfAbsent(path, _ -> new LinkedHashSet<>());
     switch (value) {
       case String _ -> held.add(Held.TEXT);
       case Integer _, Long _, Double _, Bson.Decimal128 _ -> held.add(Held.NUMBER);

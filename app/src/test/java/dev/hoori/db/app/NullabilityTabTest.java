@@ -22,6 +22,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * UI tests for {@link NullabilityTab} against {@link FakeServers}: catalog metadata loading on a
@@ -129,8 +131,9 @@ class NullabilityTabTest {
     assertTrue(c.servers.readOnly(2));
   }
 
-  @Test
-  void cancelsMidScanKeepingCompletedTables() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void cancellingOrDisconnectingMidScanKeepsCompletedTables(boolean disconnect) throws Exception {
     var customersPath = PG + "/shop.public.customers";
     var ordersPath = PG + "/shop.public.orders";
     var ordersKey = "nullability check " + ordersPath;
@@ -146,17 +149,15 @@ class NullabilityTabTest {
         await
         frame
         """);
-    // Now orders is blocked on its gate while customers is already done.
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains(ordersKey));
-    c.run(app, """
-        frame
-        advance 1
-        frame
-        frame
-        press role=button label="Cancel"
-        frame
-        """);
-    gate.countDown();
+    try {
+      CatalogTreeTest.eventually(() -> c.servers.calls.contains(ordersKey));
+      var stop = disconnect
+          ? menu("shop-prod", "Disconnect")
+          : "press role=button label=\"Cancel\"\nframe\n";
+      c.run(app, "frame\nadvance 1\nframe\nframe\n" + stop);
+    } finally {
+      gate.countDown();
+    }
     c.run(app, SETTLE + "frame\n");
 
     var view = tab(app);

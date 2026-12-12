@@ -303,11 +303,11 @@ class DiagramTabTest {
         advance 1
         frame
         """);
-    assertNotNull(ordersTab.asked);
+    assertTrue(ordersTab.busy());
     c.run(app, "press role=button label=\"Cancel\"\nframe\nadvance 1\nframe\nsnap kept\n");
     refreshGate.countDown();
     c.run(app, SETTLE);
-    assertNull(ordersTab.asked);
+    assertFalse(ordersTab.busy());
     assertNotNull(ordersTab.found);
     assertTrue(c.tree("kept").contains("customers_email_uq"), c.tree("kept"));
   }

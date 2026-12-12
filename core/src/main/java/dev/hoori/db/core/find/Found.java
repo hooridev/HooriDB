@@ -3,6 +3,7 @@ package dev.hoori.db.core.find;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Table;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * An object whose name or definition matched a search, and where.
@@ -43,6 +44,22 @@ public record Found(
     if (inDefinition && definition == null) {
       throw new IllegalArgumentException("A match in a definition needs the definition");
     }
+  }
+
+  static Optional<Found> namedTable(Search.Compiled search, Table table) {
+    return named(search, table.kind().isView() ? Kind.VIEW : Kind.TABLE, table, table.name());
+  }
+
+  static Optional<Found> namedColumn(Search.Compiled search, Table table, String column) {
+    return named(search, Kind.COLUMN, table, column);
+  }
+
+  private static Optional<Found> named(
+      Search.Compiled search, Kind kind, Table table, String name) {
+    return search
+        .in(name)
+        .map(at ->
+            new Found(kind, table.container(), table, name, false, null, at.start(), at.end()));
   }
 
   /** Whether opening it shows its definition, as a routine's or a trigger's, or a match in one. */
