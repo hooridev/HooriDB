@@ -1,96 +1,116 @@
 ---
 title: MongoDB
-description: Connect to MongoDB, browse its databases and collections, look at documents, and run shell statements in a console.
+description: Connect to MongoDB, explore collections, edit a document and run queries in the shell console.
 ---
 
-HooriDB connects to MongoDB through the official MongoDB Java driver. A MongoDB connection lives in the [Workspace](/docs/features/workspace) like any other: it has a color, a password in the system keyring, a tree, table tabs, consoles, and [History](/docs/features/history). This page covers what is different.
+Use the [Workspace](/docs/features/workspace) to open MongoDB collections and consoles. HooriDB connects through the MongoDB Java driver and can store the password in your system keyring.
 
 ## Connect to MongoDB
 
-You can paste a `mongodb://` or `mongodb+srv://` connection string directly into the **Host** field. HooriDB switches the **Type** to **MongoDB**, decodes percent-encoded user names, passwords, and database names, and fills **Host**, **Port**, **SRV**, **Database**, **TLS**, **User**, **Auth database**, and **Password** (keeping the password in the password field alone). Any additional hosts or options the dialog has no field for (such as `replicaSet` or `readPreference`) are listed in a note under **Host**; an invalid string leaves the host unchanged and reports why without echoing credentials.
+Open the [connection dialog](/docs/get-started/first-connection). You can paste a connection string or enter the fields yourself.
 
-1. Open the connection dialog (see [Your first connection](/docs/get-started/first-connection)) and choose **MongoDB** as the **Type**. The **Port** changes to `27017` unless you already edited it.
-2. Enter the **Host** and **Port** of one server. HooriDB connects only to that server, as the shell does when given a single host; host lists are not supported.
-   - For a `mongodb+srv://` address, as MongoDB Atlas gives, check **Servers from DNS** next to **SRV** and enter the host of the address, such as `cluster0.example.net`. The **Port** is hidden, as DNS lists the servers and their ports, and **TLS** changes to **Encrypted, any certificate** unless you already chose it. Options in the address after the host, such as `?appName=…`, are not used.
-3. Optionally enter a **Database**. Consoles start in this database, or in `test` if you leave it blank.
-4. Choose the **TLS** setting, as for the other types.
-5. Check **Read-only** next to **Access** if you want HooriDB to send only read commands on this connection (see below).
-6. Enter the **User** and **Password**, or leave **User** empty for a server without access control (if HooriDB still asks for a password, press **Connect** with the field empty). Users are looked up in the `admin` database, which covers MongoDB Atlas and users created in `admin`. For a user created in another database, enter that database as the **Auth database** (MongoDB's `authSource`). A wrong one is refused as a wrong password is.
+### Paste a connection string
 
-The first time you connect or test, HooriDB asks before downloading the MongoDB Java driver. See [Drivers](/docs/features/drivers).
+Paste a `mongodb://` or `mongodb+srv://` address into **Host**. HooriDB selects **MongoDB**, fills in the fields and decodes percent-encoded names and passwords. The password appears only in **Password**. If the address is invalid, the dialog keeps the previous host and explains the error.
+
+Check the imported settings before connecting.
+
+- A standard address uses the first host. A note below **Host** lists additional hosts and unused options such as `replicaSet` or `readPreference`. An SRV address takes a single DNS name.
+- A pasted `mongodb+srv://` address defaults to **Encrypted and verified**. A pasted `mongodb://` address defaults to **Off**. Explicit TLS options in the address can change these settings.
+- `authSource` fills **Auth database**. If the address includes a user and a database but omits `authSource`, HooriDB uses that database for authentication. A blank **Auth database** uses `admin`.
+
+### Enter the fields yourself
+
+1. Set **Type** to **MongoDB** and enter one **Host**. The default **Port** is `27017`.
+2. For DNS discovery, select **Servers from DNS** beside **SRV** and enter the DNS name, such as `cluster0.example.net`. DNS supplies the ports, so the dialog hides **Port**. Selecting this option manually sets **TLS** to **Encrypted, any certificate** unless you already chose a TLS setting.
+3. Review **TLS** and choose the **Database** where consoles should start. Leave **Database** blank to start in `test`.
+4. Enter **User** and **Password**. If the user was created outside `admin`, enter that database in **Auth database**. For a server without authentication, leave **User** and **Password** empty.
+5. To restrict this connection to reads, select **Read-only** under **Access**.
+
+The first time you test or open the connection, HooriDB asks before [downloading the driver](/docs/features/drivers).
 
 ## Read-only connections
 
-With **Read-only** checked, HooriDB sends only read commands and refuses all others before they reach the server:
+HooriDB checks each command before sending it. A read-only connection allows queries such as `find`, counts and `distinct`, commands that list databases, collections and indexes, and requests for statistics and server information. It also allows `aggregate` pipelines without `$out` or `$merge`, including in nested pipelines, and `explain` for supported reads.
 
-- `find`, count commands, `distinct`, and commands that list databases, collections, and indexes or report statistics and server information.
-- `aggregate`, as long as no pipeline stage (including in nested pipelines) is `$out` or `$merge`.
-- `explain` of any of these.
-
-Inserts, updates, deletes, index changes, drops, and commands HooriDB does not recognize are refused with a message in the console (for example, `The connection is read-only: insertOne may change data and was not sent.`). Read-only is a safeguard in HooriDB, not a server permission; for a hard limit, log in as a user with read-only permissions.
+HooriDB refuses writes, index changes, drops and unrecognized commands. To enforce read-only access on the server as well, use a database account with read-only permissions.
 
 ## Browse databases and collections
 
-Expanding a MongoDB connection in the tree shows its databases, then their collections and views, then the fields of each collection.
+Expand a connection to see the databases available to your user. The tree shows `admin`, `config` and `local` in muted text. Expand a database to see collections and views. Views have an eye icon. The tree omits collections whose names begin with `system.`.
 
-- The databases your user can see are listed; `admin`, `config`, and `local` are shown in muted text. Collections whose names start with `system.` are omitted.
-- Views show an eye icon, as in SQL databases.
-- A collection's fields come from a sample of 100 documents (or the first 100 when the server cannot sample, such as for some views). `_id` comes first and is marked as the key; every other field shows the types it held in the sample, such as `string` or `int | null`. A field that some sampled documents lack is shown as nullable.
-- Collections show an **Indexes** node after their fields listing each index with its key fields and directions or types (`_id_` first, marked `primary key`, `unique`, and TTL, partial, or sparse where applicable). Views have no indexes.
+Expand a collection to inspect its fields and **Indexes**. The field list comes from a sample of up to 100 documents. If sampling is unavailable, HooriDB reads the first 100. The tree shows `_id` first, followed by each field and the types found in the sample. Choose **Refresh** to take a new sample. **JSON** and **Tree** also show fields missing from the sample.
 
-**Refresh** reads the sample again. Fields absent from the sampled documents do not appear in the tree or the grid.
+**Indexes** lists each index with its keys, directions or types and any unique, TTL, partial or sparse settings. The `_id_` index appears first as the primary key. Views have no indexes.
 
 ## Look at a collection's documents
 
-Open a collection or view as you open a table (double-click it, or select it and press `Enter`). The **Show documents as** switch in the toolbar has three views:
+Double-click a collection or view, or select it and press `Enter`. Use **Show documents as** in the toolbar to switch views.
 
-- **Grid**: the fields as columns, read in pages as you scroll, with the same paging buttons, row count, copying, and [value panel](/docs/features/table-data#inspect-a-cell-in-the-value-panel) as a table. A document or an array in a cell is shown as Relaxed Extended JSON, which the value panel formats and colors when the field holds only documents or arrays. A value shortened in the grid is read whole by its document's `_id`. A field that a document does not have is an empty cell, which copies as empty text and for which the value panel shows **No such field**; a field that is `null` shows `NULL`.
-- **JSON**: 200 documents at a time as a formatted array of Relaxed Extended JSON. The paging buttons in the status bar move between pages, as in the grid.
-- **Tree**: the same 200 documents, each as a tree of its fields.
+| View     | What you see                                                                    |
+| -------- | ------------------------------------------------------------------------------- |
+| **Grid** | Sampled fields in columns. Scroll to load more rows or use the paging controls. |
+| **JSON** | Up to 200 documents per page as a formatted array of Relaxed Extended JSON.     |
+| **Tree** | The same page of documents with expandable fields.                              |
 
-Documents are read in pages ordered by `_id`. Above all three views, **Filter** and **Sort** accept MongoDB shell documents with highlighting and completion, and **Conditions…** opens the [condition builder](/docs/features/table-data#filter-and-sort-rows) with `Exists` / `Does not exist`, `Not equal`, `OR`, nested groups, and nested subdocument fields such as `address.city` sampled up to three levels deep. The status bar shows the document count just as a table tab shows the [row count](/docs/features/table-data#row-count-and-paging-controls); press **Count documents** for an exact count.
+In **Grid**, an empty cell means the field is missing. It copies as empty text and the [value panel](/docs/features/table-data#inspect-a-cell-in-the-value-panel) shows **No such field**. An explicit null appears as `NULL`. HooriDB shows nested values as Relaxed Extended JSON and retrieves shortened values by `_id` when you inspect them.
+
+The default sort order is by `_id`. Enter shell documents in **Filter** and **Sort**, or open **Conditions…** to [build a filter](/docs/features/table-data#filter-and-sort-rows). The builder supports nested groups, `OR`, existence checks and sampled paths such as `address.city` up to three levels deep. Press **Count documents** in the [status bar](/docs/features/table-data#row-count-and-paging-controls) for the exact count.
 
 ## Edit, insert, copy, and delete documents
 
-On a writable connection, a collection's tab lets you edit, insert, copy, and delete one document at a time from all three views (**Grid**, **JSON**, and **Tree**):
+Open a collection on a writable connection. Select a row in **Grid**, place the caret in a document in **JSON**, or select a node in **Tree**. The toolbar actions apply to the entire top-level document. You can also use the context menu in **Grid** or **Tree**.
 
-- **Insert document** in the toolbar (or right-click the grid or tree) opens a dialog with a shell editor to insert a new document (`insertOne`). A document without `_id` gets a new `ObjectId`, shown in the preview, which a second try from the same dialog keeps, so a retry after an unconfirmed write cannot insert the document twice where `_id` is unique (not in a time-series collection).
-- **Edit document**, **Copy document**, and **Delete document** in the toolbar (and in the grid and tree context menus) act on the current document: the selected row in **Grid**, the document at the caret in **JSON**, or the top-level document of the selected node in **Tree**.
-- The editor uses MongoDB shell notation with the console's syntax colors, completions, and inline error marks so every BSON type (`ObjectId`, `Long`, `ISODate`, `Decimal128`, `UUID`, `Binary`, regular expressions, and others) stays intact. Before opening an edit or copy dialog, HooriDB checks that the document round-trips identically through shell notation and refuses to open it if not.
-- **Edit** keeps `_id` immutable (leave `_id` unchanged or omit it). **Copy** opens the document without `_id` to insert as a new document.
-- Every write opens a **Command Preview** showing the exact `replaceOne`, `insertOne`, or `deleteOne` command before anything is sent. **Replace** and **Delete** match both `_id` and the full document as it was read (`$expr: { $eq: [ '$$ROOT', { $literal: … } ] }`), so if another client changed or deleted the document meanwhile, nothing is overwritten and the dialog reports it while keeping your text. A change of a value's type alone that still compares equal, such as `1` to `Long('1')`, is not seen (see [Limitations](/docs/reference/limitations#mongodb)).
-- After a write succeeds, the collection tab reloads so all views reflect the server's state. Views and read-only connections do not offer document edits.
+| Action              | What happens                                                             |
+| ------------------- | ------------------------------------------------------------------------ |
+| **Insert document** | Enter a new document. HooriDB generates an `ObjectId` if you omit `_id`. |
+| **Edit document**   | Change the document, leaving `_id` unchanged or omitting it.             |
+| **Copy document**   | Start a new document with the selected document's fields and no `_id`.   |
+| **Delete document** | Review the selected document before deleting it.                         |
+
+The editor uses shell notation for BSON values such as `ObjectId`, `Long`, `ISODate`, `Decimal128`, `UUID`, binary data and regular expressions. HooriDB checks that it can read the original document back unchanged from this notation before opening an edit or copy dialog.
+
+Review the `insertOne`, `replaceOne` or `deleteOne` command in **Command Preview** before confirming. Retrying an insert in the same dialog reuses the generated ID. This prevents a second insert where `_id` is unique. Time-series collections can have different uniqueness rules.
+
+For an edit or deletion, HooriDB checks both `_id` and the document as originally read. If another client changed or removed it, the dialog keeps your text and reports the conflict. MongoDB can compare different BSON types as equal, so a change from `1` to `Long('1')` alone can go undetected. See [Limitations](/docs/reference/limitations#mongodb).
+
+After a successful write, the collection tab reloads. Views, read-only connections and console results do not offer these editing actions.
 
 ## Run shell statements in a console
 
-**New console** on a MongoDB connection opens a console for MongoDB shell statements. HooriDB parses them itself without JavaScript and sends each as a server command; `use` and `db.getName()` are handled locally by HooriDB. Statements end at a semicolon or at the end of a complete line. You run them the same way as in an [SQL console](/docs/features/console) (the statement at the caret, the selection, or all statements), with **Cancel**, Messages, pinned results, History, [workspace queries](/docs/features/saved-queries), and consoles kept across restarts.
+Choose **New console** on the connection. The console understands MongoDB shell statements without a JavaScript runtime. A semicolon or the end of a complete line finishes a statement. Use the same [run controls as in an SQL console](/docs/features/console) for the current statement, a selection or the whole script.
 
-The console understands:
+For example, to see the ten largest paid orders in an `orders` collection, run the following query.
 
-- `db.<collection>.find(…)` (with `sort`, `limit`, `skip`, `projection`, `hint`, `collation`, `count`, `itcount`, and `explain`) and `findOne`.
-- `aggregate`, `countDocuments`, `estimatedDocumentCount`, and `distinct`.
-- Write methods: `insertOne`, `insertMany`, `updateOne`, `updateMany`, `replaceOne`, `deleteOne`, `deleteMany`, and the `findOneAnd…` methods, with their options. An option the console cannot send is refused instead of dropped.
-- Indexes (`createIndex`, `getIndexes`, `dropIndex`, and others) and `drop`.
-- `db.runCommand(…)`, `db.adminCommand(…)`, `db.getName()`, `db.getSiblingDB('<database>')` (for calls on another database, such as `db.getSiblingDB('<database>').<collection>.find(…)`), `use <database>`, `show dbs`, and `show collections`.
+```js
+db.orders.find({ paid: true }).sort({ total: -1 }).limit(10);
+```
 
-For a collection whose name is not a valid shell identifier, use `db.getCollection('name')`.
+Use `db.getCollection('order-items')` for names that are invalid shell identifiers. Change the current database with the toolbar's **Database** selector or `use sales`. For one command on another database, use `db.getSiblingDB('sales').orders.find()`.
 
-Results that return documents have the same **Grid**, **JSON**, and **Tree** views as a collection tab, chosen from the **Show documents as** dropdown in the result footer. **JSON** and **Tree** show 200 documents at a time with the same paging buttons; the next page reads more documents while the result's cursor is open (running the next statement closes it), and the last page is known once the cursor is read to its end. An insert, update, replace, or delete shows how many documents it changed; the `findOneAnd…` methods show the server's reply.
+- **Read documents.** Use `find`, `findOne`, `aggregate`, `countDocuments`, `estimatedDocumentCount` and `distinct`.
+- **Refine a find.** Chain `sort`, `limit`, `skip` or `projection` (also called `project`). Use `count()` to count all matches before skip and limit, or `size()` and `itcount()` to include those limits.
+- **Configure a cursor.** Both `find` and `aggregate` accept `hint`, `maxTimeMS`, `collation`, `comment`, `allowDiskUse` and `explain`. For an aggregation, put sorting and limits inside the pipeline with `$sort` and `$limit`.
+- **Write documents.** Use `insertOne`, `insertMany`, `updateOne`, `updateMany`, `replaceOne`, `deleteOne`, `deleteMany` or the `findOneAnd…` methods.
+- **Manage collections and indexes.** Use commands such as `getIndexes`, `createIndex`, `dropIndex` or `drop`.
+- **Inspect the server.** Use `show dbs`, `show collections`, `db.getName()`, `db.runCommand(…)` or `db.adminCommand(…)`.
 
-`use <database>` switches the console's **Database** for the statements after it. You can also choose the database from the **Database** dropdown in the toolbar.
+HooriDB accepts `pretty()` and `toArray()` for compatibility. Both keep the usual paged result. The console also accepts `readPref()`, `noCursorTimeout()` and `batchSize()` without applying those options.
+
+Use **Show documents as** in the result footer for **Grid**, **JSON** or **Tree**. The console reads up to 200 documents at a time. Moving to the next page can fetch more while the cursor is open. Running another statement closes it. Writes display the affected count, and `findOneAnd…` methods show the server's reply.
+
+You can cancel a running statement, pin results, check [History](/docs/features/history) or keep a [workspace query](/docs/features/saved-queries) for later.
 
 ### Errors and completions
 
-- A statement HooriDB cannot parse is underlined where the error occurs, and the caret moves there, just like a server error in an SQL console.
-- Completions suggest collections after `db.`, collection and cursor methods, `$` operators, and the collection's sampled fields.
-- `Ctrl+Alt+L` formats the editor's statements: each on its own line, and a document or array that does not fit on a line spread over lines, indented by two spaces. Only spaces and line breaks change; comments, strings, regular expressions, and values such as `ObjectId(…)` stay as written. If a statement cannot be parsed, nothing changes, and the error is marked where it occurs.
+HooriDB underlines syntax errors and moves the caret to the problem. Completions offer collections after `db.`, methods for the collection or cursor, `$` operators and sampled fields.
+
+Press `Ctrl+Alt+L` to format the statements. Formatting preserves strings, comments, regular expressions and values. If a statement cannot be parsed, HooriDB marks the error and leaves the text unchanged.
 
 ### Updates and deletes of every document
 
-Before an `updateMany` or `deleteMany` with an empty filter (`{}`) runs, HooriDB asks whether to update or delete every document in the collection.
+Before running `updateMany` or `deleteMany` with an empty filter (`{}`), HooriDB asks you to confirm that the command should affect the entire collection.
 
 ### No transactions
 
-A MongoDB console has no **Auto** / **Manual** switch, no **Commit** or **Rollback**, and no transaction state: each command takes effect by itself when the server runs it.
-
-See [Limitations](/docs/reference/limitations#mongodb) for what MongoDB connections cannot do yet.
+Each command takes effect independently. The console has no **Auto** or **Manual** mode and no **Commit** or **Rollback** action. See [MongoDB limitations](/docs/reference/limitations#mongodb).

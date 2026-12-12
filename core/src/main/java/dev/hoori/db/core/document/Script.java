@@ -4,7 +4,6 @@ import static java.util.Map.entry;
 
 import dev.hoori.db.core.document.Request.Shape;
 import dev.hoori.db.core.sql.EveryRow;
-import java.io.Serial;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -79,8 +78,9 @@ public final class Script {
     public boolean explains() {
       var command = request == null ? null : request.command();
       return command != null
-          && (command.first().equals(EXPLAIN)
-              || (command.first().equals(AGGREGATE) && Boolean.TRUE.equals(command.get(EXPLAIN))));
+          && (command.first().equals(EXPLAIN_COMMAND)
+              || (command.first().equals(AGGREGATE_COMMAND)
+                  && Boolean.TRUE.equals(command.get(EXPLAIN_COMMAND))));
     }
 
     /**
@@ -96,10 +96,10 @@ public final class Script {
       var command = request.command();
       Object limit = null; // an explain's own time limit, which that of what it explains yields to
       if (explains()) {
-        limit = command.first().equals(EXPLAIN) ? command.get(MAX_TIME_MS) : null;
-        command = command.get(EXPLAIN) instanceof Document explained
+        limit = command.first().equals(EXPLAIN_COMMAND) ? command.get(MAX_TIME_MS) : null;
+        command = command.get(EXPLAIN_COMMAND) instanceof Document explained
             ? explained
-            : command.without(EXPLAIN); // aggregate's option
+            : command.without(EXPLAIN_COMMAND); // aggregate's option
       }
       if (command == null || !EXPLAINED.contains(command.first())) {
         return new Parsed(
@@ -136,8 +136,8 @@ public final class Script {
     public Optional<Parsed> upTo(int at) {
       if (request == null
           || request.shape() != Shape.CURSOR
-          || !AGGREGATE.equals(request.command().first())
-          || !(request.command().get(PIPELINE) instanceof List<?> pipeline)) {
+          || !AGGREGATE_COMMAND.equals(request.command().first())
+          || !(request.command().get(PIPELINE_FIELD) instanceof List<?> pipeline)) {
         return Optional.empty();
       }
       int last = pipeline.size() - 1;
@@ -177,7 +177,7 @@ public final class Script {
         if (depth == 0
             && k > 0
             && token.kind() == Lexer.Kind.NAME
-            && text.substring(token.start(), token.end()).equals(AGGREGATE)
+            && text.substring(token.start(), token.end()).equals(AGGREGATE_COMMAND)
             && code.get(k - 1).is(text, '.')
             && code.get(k + 1).is(text, '(')) {
           return k + 1;
@@ -243,28 +243,29 @@ public final class Script {
 
   // The names of commands and of their fields that the methods share.
   private static final String ADMIN = "admin";
-  private static final String AGGREGATE = "aggregate";
+  static final String AGGREGATE_COMMAND = "aggregate";
   private static final String BYPASS_DOCUMENT_VALIDATION = "bypassDocumentValidation";
   private static final String COLLATION = "collation";
   private static final String COMMENT = "comment";
-  private static final String COUNT = "count";
-  private static final String CURSOR = "cursor";
-  private static final String DISTINCT = "distinct";
-  private static final String EXPLAIN = "explain";
+  private static final String COUNT_COMMAND = "count";
+  private static final String CURSOR_FIELD = "cursor";
+  private static final String DISTINCT_COMMAND = "distinct";
+  private static final String EXPLAIN_COMMAND = "explain";
   private static final String FILTER = "filter";
-  private static final String FIND = "find";
-  private static final String LIMIT = "limit";
+  static final String FIND_COMMAND = "find";
+  private static final String LIMIT_FIELD = "limit";
   private static final String MAX_TIME_MS = "maxTimeMS";
   private static final String NAME_ONLY = "nameOnly";
-  private static final String PIPELINE = "pipeline";
+  private static final String PIPELINE_FIELD = "pipeline";
   private static final String PROJECTION = "projection";
   private static final String QUERY = "query";
   private static final String UPSERT = "upsert";
-  private static final String VERBOSITY = "verbosity";
+  private static final String VERBOSITY_FIELD = "verbosity";
   private static final String WRITE_CONCERN = "writeConcern";
 
   // The commands that explain is asked of with execution statistics.
-  private static final Set<String> EXPLAINED = Set.of(FIND, AGGREGATE, COUNT, DISTINCT);
+  private static final Set<String> EXPLAINED =
+      Set.of(FIND_COMMAND, AGGREGATE_COMMAND, COUNT_COMMAND, DISTINCT_COMMAND);
 
   // The options that findOneAndUpdate, findOneAndReplace and findOneAndDelete know.
   private static final List<String> FIND_AND_MODIFY = List.of(
@@ -287,22 +288,25 @@ public final class Script {
    * for a method of db the database, null for the console's), its name, its arguments and where
    * its name starts.
    */
-  private record Call(Shell.Reader r, String on, String method, List<Object> args, int at) {
+  private record Call(Shell.Reader r, String on, String method, ShellArguments arguments, int at) {
+    List<Object> args() {
+      return arguments.values();
+    }
 
     boolean has(int index) {
-      return args.size() > index;
+      return args().size() > index;
     }
 
     int at(int index) {
-      return Script.at(args, index, r);
+      return arguments.at(index);
     }
 
     Document document(int index) throws SyntaxException {
-      return Script.document(args, index, method, r);
+      return arguments.document(index, method);
     }
 
     String string(int index) throws SyntaxException {
-      return Script.string(args, index, method, r);
+      return arguments.string(index, method);
     }
 
     // The document of options at the index, of the names that the method knows.
@@ -330,19 +334,19 @@ public final class Script {
 
   // The collection methods that only read.
   private static final Map<String, Method> READING = Map.ofEntries(
-      entry(FIND, Script::find),
+      entry(FIND_COMMAND, Script::find),
       entry("findOne", Script::findOne),
-      entry(AGGREGATE, Script::aggregate),
+      entry(AGGREGATE_COMMAND, c -> aggregate(c, c.on())),
       entry("countDocuments", Script::countDocuments),
       entry("estimatedDocumentCount", Script::estimatedDocumentCount),
-      entry(COUNT, Script::count),
-      entry(DISTINCT, Script::distinct),
+      entry(COUNT_COMMAND, Script::count),
+      entry(DISTINCT_COMMAND, Script::distinct),
       entry(
           "getIndexes",
           c -> ended(
               c.r(),
               Request.of(
-                  Document.of("listIndexes", c.on(), CURSOR, Document.EMPTY), Shape.CURSOR))),
+                  Document.of("listIndexes", c.on(), CURSOR_FIELD, Document.EMPTY), Shape.CURSOR))),
       entry("stats", c -> reply(c.r(), Document.of("collStats", c.on()))));
 
   // The collection methods that write.
@@ -365,10 +369,10 @@ public final class Script {
       entry("drop", c -> reply(c.r(), Document.of("drop", c.on()))));
 
   // The methods of db itself.
-  private static final Map<String, Method> DATABASE = Map.ofEntries(
+  private static final Map<String, Method> DATABASE_CALLS = Map.ofEntries(
       entry("runCommand", c -> Request.of(command(c), Shape.REPLY)),
       entry("adminCommand", c -> new Request(ADMIN, command(c), Shape.REPLY, null)),
-      entry(AGGREGATE, Script::aggregateDatabase),
+      entry(AGGREGATE_COMMAND, c -> aggregate(c, 1)),
       entry("getCollectionNames", Script::listCollections),
       entry("getCollectionInfos", Script::listCollections),
       entry("createCollection", Script::createCollection),
@@ -391,7 +395,7 @@ public final class Script {
   public static final Set<String> WRITING_METHODS = Set.copyOf(WRITING.keySet());
 
   /** The methods of {@code db} itself. */
-  public static final Set<String> DATABASE_METHODS = Set.copyOf(DATABASE.keySet());
+  public static final Set<String> DATABASE_METHODS = Set.copyOf(DATABASE_CALLS.keySet());
 
   private Script() {}
 
@@ -625,9 +629,9 @@ public final class Script {
 
   private static Request databaseMethod(Shell.Reader r, String database, String method, int at)
       throws SyntaxException {
-    var args = arguments(r);
+    var args = ShellArguments.read(r);
     // getSisterDB is the older name of getSiblingDB, which completions do not offer.
-    var known = DATABASE.get(method.equals("getSisterDB") ? "getSiblingDB" : method);
+    var known = DATABASE_CALLS.get(method.equals("getSisterDB") ? "getSiblingDB" : method);
     if (known == null) {
       throw new SyntaxException(
           "db has no method " + method + " that a console runs; as a collection, write"
@@ -636,14 +640,6 @@ public final class Script {
     }
     var request = known.request(new Call(r, database, method, args, at));
     return database == null || request.database() != null ? request : request.on(database);
-  }
-
-  private static Request aggregateDatabase(Call c) throws SyntaxException {
-    var command = aggregation(1, pipeline(c.args(), c.method(), c.r()));
-    if (c.has(1) && c.args().get(0) instanceof List<?> && c.args().get(1) instanceof Document o) {
-      command = merged(command, notReplacing(o, command, c.method(), c.at(1)));
-    }
-    return aggregate(c.r(), command);
   }
 
   private static Request listCollections(Call c) throws SyntaxException {
@@ -661,7 +657,7 @@ public final class Script {
     return command
         .with(NAME_ONLY, nameOnly)
         .with("authorizedCollections", true)
-        .with(CURSOR, Document.EMPTY);
+        .with(CURSOR_FIELD, Document.EMPTY);
   }
 
   private static Request createCollection(Call c) throws SyntaxException {
@@ -679,7 +675,7 @@ public final class Script {
         c.string(0),
         "viewOn",
         c.string(1),
-        PIPELINE,
+        PIPELINE_FIELD,
         pipeline(
             args.subList(Math.min(2, args.size()), Math.min(3, args.size())), c.method(), c.r()));
     return Request.of(c.options(command, 3, List.of(COLLATION)), Shape.REPLY);
@@ -694,18 +690,18 @@ public final class Script {
     if (method == null) {
       throw r.error("A method is needed after the dot");
     }
-    if (method.equals(EXPLAIN)) {
+    if (method.equals(EXPLAIN_COMMAND)) {
       return r.nested("A statement", at, () -> {
-        var verbosity = arguments(r);
+        var verbosity = ShellArguments.read(r);
         var explained = collection(r, null, collection);
-        return explain(explained, verbosity, r).on(database);
+        return explain(explained, verbosity).on(database);
       });
     }
     r.space();
     if (r.peek() != '(') {
       throw r.error("( is missing after " + method);
     }
-    var args = arguments(r);
+    var args = ShellArguments.read(r);
     var known = READING.getOrDefault(method, WRITING.get(method));
     if (known == null) {
       throw new SyntaxException(
@@ -727,13 +723,13 @@ public final class Script {
 
   private static Request findOne(Call c) throws SyntaxException {
     var names = List.of("sort", "skip", "hint", MAX_TIME_MS, COLLATION, COMMENT, "let");
-    var command = c.options(found(c), 2, names).with(LIMIT, 1).with("singleBatch", true);
+    var command = c.options(found(c), 2, names).with(LIMIT_FIELD, 1).with("singleBatch", true);
     return ended(c.r(), Request.of(command, Shape.ONE));
   }
 
   // The find of a filter and a projection, where the call has them.
   private static Document found(Call c) throws SyntaxException {
-    var command = Document.of(FIND, c.on());
+    var command = Document.of(FIND_COMMAND, c.on());
     if (c.has(0)) {
       command = command.with(FILTER, c.document(0));
     }
@@ -743,8 +739,8 @@ public final class Script {
     return command;
   }
 
-  private static Request aggregate(Call c) throws SyntaxException {
-    var command = aggregation(c.on(), pipeline(c.args(), c.method(), c.r()));
+  private static Request aggregate(Call c, Object on) throws SyntaxException {
+    var command = aggregation(on, pipeline(c.args(), c.method(), c.r()));
     // Options only after an array: aggregate({ … }, { … }) takes its arguments as stages.
     if (c.has(1)
         && c.args().get(0) instanceof List<?>
@@ -756,7 +752,8 @@ public final class Script {
 
   // An aggregate of the collection, or of the database for 1, whose cursor is read.
   private static Document aggregation(Object on, List<Object> pipeline) {
-    return Document.of(AGGREGATE, on, PIPELINE, pipeline, CURSOR, Document.EMPTY);
+    return Document.of(
+        AGGREGATE_COMMAND, on, PIPELINE_FIELD, pipeline, CURSOR_FIELD, Document.EMPTY);
   }
 
   private static Request countDocuments(Call c) throws SyntaxException {
@@ -764,9 +761,10 @@ public final class Script {
     stages.add(Document.of("$match", c.has(0) ? c.document(0) : Document.EMPTY));
     Document counted = Document.EMPTY;
     if (c.has(1)) {
-      var options = c.known(1, List.of("skip", LIMIT, "hint", MAX_TIME_MS, COLLATION, COMMENT));
+      var options =
+          c.known(1, List.of("skip", LIMIT_FIELD, "hint", MAX_TIME_MS, COLLATION, COMMENT));
       counted = options(counted, options, List.of("hint", MAX_TIME_MS, COLLATION, COMMENT));
-      for (var stage : List.of("skip", LIMIT)) {
+      for (var stage : List.of("skip", LIMIT_FIELD)) {
         if (options.get(stage) != null) {
           stages.add(Document.of("$" + stage, options.get(stage)));
         }
@@ -778,12 +776,12 @@ public final class Script {
   }
 
   private static Request estimatedDocumentCount(Call c) throws SyntaxException {
-    var command = c.options(Document.of(COUNT, c.on()), 0, List.of(MAX_TIME_MS, COMMENT));
+    var command = c.options(Document.of(COUNT_COMMAND, c.on()), 0, List.of(MAX_TIME_MS, COMMENT));
     return ended(c.r(), Request.of(command, Shape.ESTIMATE));
   }
 
   private static Request count(Call c) throws SyntaxException {
-    var command = Document.of(COUNT, c.on());
+    var command = Document.of(COUNT_COMMAND, c.on());
     if (c.has(0)) {
       command = command.with(QUERY, c.document(0));
     }
@@ -791,7 +789,7 @@ public final class Script {
   }
 
   private static Request distinct(Call c) throws SyntaxException {
-    var command = Document.of(DISTINCT, c.on(), "key", c.string(0));
+    var command = Document.of(DISTINCT_COMMAND, c.on(), "key", c.string(0));
     if (c.has(1)) {
       command = command.with(QUERY, c.document(1));
     }
@@ -885,7 +883,8 @@ public final class Script {
 
   // deleteOne and deleteMany.
   private static Request delete(Call c) throws SyntaxException {
-    var statement = Document.of("q", c.document(0), LIMIT, c.method().equals("deleteOne") ? 1 : 0);
+    var statement =
+        Document.of("q", c.document(0), LIMIT_FIELD, c.method().equals("deleteOne") ? 1 : 0);
     var command = Document.of("delete", c.on());
     if (c.has(1)) {
       var options = c.known(1, List.of(COLLATION, "hint", "let", COMMENT, WRITE_CONCERN));
@@ -985,7 +984,7 @@ public final class Script {
 
   // A find or aggregate, and the calls on its cursor: sort, limit, skip and the like.
   private static Request cursor(Shell.Reader r, Document command) throws SyntaxException {
-    boolean find = command.first().equals(FIND);
+    boolean find = command.first().equals(FIND_COMMAND);
     int dot = r.at;
     while (r.take('.')) {
       int at = r.at;
@@ -993,44 +992,33 @@ public final class Script {
       if (call == null) {
         throw r.error("A method is needed after the dot");
       }
-      var args = arguments(r);
-      switch (call) {
-        case "pretty", "toArray", "readPref", "noCursorTimeout", "batchSize" -> {
-          // Nothing that the console sends: it reads the cursor in portions of its own.
+      var args = ShellArguments.read(r);
+      var method = CursorMethod.named(call);
+      if (method == null) {
+        r.at = dot;
+        throw new SyntaxException("A cursor has no method " + call + " that a console runs", at);
+      }
+      if (!find && method.findOnly()) {
+        throw new SyntaxException(
+            call + " is a method of find's cursor; in a pipeline, use the stage $" + call, at);
+      }
+      switch (method) {
+        case PRETTY, TO_ARRAY, READ_PREF, NO_TIMEOUT, BATCH_SIZE -> {
+          // Accepted for shell compatibility. The console reads and displays its own batches.
         }
-        case "sort" -> {
-          findOnly(find, call, at);
-          command = command.with("sort", document(args, 0, call, r));
-        }
-        case LIMIT -> {
-          findOnly(find, call, at);
-          command = limit(command, whole(args, call, r), at);
-        }
-        case "skip" -> {
-          findOnly(find, call, at);
-          command = command.with("skip", whole(args, call, r));
-        }
-        case PROJECTION, "project" -> {
-          findOnly(find, call, at);
-          command = command.with(PROJECTION, document(args, 0, call, r));
-        }
-        case "hint" -> command = command.with("hint", first(args));
-        case MAX_TIME_MS -> command = command.with(MAX_TIME_MS, whole(args, call, r));
-        case COLLATION -> command = command.with(COLLATION, document(args, 0, call, r));
-        case COMMENT -> command = command.with(COMMENT, first(args));
-        case "allowDiskUse" ->
+        case SORT, COLLATION -> command = command.with(call, args.document(0, call));
+        case LIMIT -> command = limit(command, args.whole(call), at);
+        case SKIP, MAX_TIME -> command = command.with(call, args.whole(call));
+        case PROJECTION, PROJECT -> command = command.with(PROJECTION, args.document(0, call));
+        case HINT, COMMENT -> command = command.with(call, args.first());
+        case ALLOW_DISK_USE ->
           command =
-              command.with("allowDiskUse", args.isEmpty() || Boolean.TRUE.equals(args.get(0)));
-        case COUNT, "size", "itcount" -> {
-          findOnly(find, call, at);
+              command.with(call, args.values().isEmpty() || Boolean.TRUE.equals(args.first()));
+        case COUNT, SIZE, IT_COUNT -> {
           return ended(r, Request.of(counted(command, call), Shape.ESTIMATE));
         }
         case EXPLAIN -> {
-          return ended(r, explain(Request.of(command, Shape.CURSOR), args, r));
-        }
-        default -> {
-          r.at = dot;
-          throw new SyntaxException("A cursor has no method " + call + " that a console runs", at);
+          return ended(r, explain(Request.of(command, Shape.CURSOR), args));
         }
       }
       dot = r.at;
@@ -1041,35 +1029,30 @@ public final class Script {
   // A negative limit is that many in one batch, as the shell has it; find wants it so.
   private static Document limit(Document command, Object limit, int at) throws SyntaxException {
     if (!(limit instanceof Number n) || n.longValue() >= 0) {
-      return command.with(LIMIT, limit);
+      return command.with(LIMIT_FIELD, limit);
     }
     if (n.longValue() == Long.MIN_VALUE) {
       throw new SyntaxException("limit is out of range", at);
     }
     long magnitude = -n.longValue();
     return command
-        .with(LIMIT, magnitude <= Integer.MAX_VALUE ? (Object) (int) magnitude : (Object) magnitude)
+        .with(
+            LIMIT_FIELD,
+            magnitude <= Integer.MAX_VALUE ? (Object) (int) magnitude : (Object) magnitude)
         .with("singleBatch", true);
   }
 
   // The count of a find's documents: skip and limit as the cursor has them, but for count(); and
   // what the cursor compares and reads by, which the count command takes too.
   private static Document counted(Document find, String call) {
-    var count = Document.of(COUNT, find.get(FIND));
+    var count = Document.of(COUNT_COMMAND, find.get(FIND_COMMAND));
     if (find.get(FILTER) != null) {
       count = count.with(QUERY, find.get(FILTER));
     }
-    if (!call.equals(COUNT)) {
-      count = options(count, find, List.of("skip", LIMIT));
+    if (!call.equals(COUNT_COMMAND)) {
+      count = options(count, find, List.of("skip", LIMIT_FIELD));
     }
     return options(count, find, List.of(COLLATION, "hint", MAX_TIME_MS, COMMENT));
-  }
-
-  private static void findOnly(boolean find, String call, int at) throws SyntaxException {
-    if (!find) {
-      throw new SyntaxException(
-          call + " is a method of find's cursor; in a pipeline, use the stage $" + call, at);
-    }
   }
 
   // Nothing more may follow on the statement but a call that changes nothing, as pretty().
@@ -1085,25 +1068,27 @@ public final class Script {
         r.at = dot;
         throw new SyntaxException("Nothing more can be called on this", at);
       }
-      arguments(r);
+      ShellArguments.read(r);
     }
   }
 
   // An aggregate, whose cursor is read, or with explain set the plan, which has none.
   private static Request aggregate(Shell.Reader r, Document command) throws SyntaxException {
-    return Boolean.TRUE.equals(command.get(EXPLAIN)) ? reply(r, command) : cursor(r, command);
+    return Boolean.TRUE.equals(command.get(EXPLAIN_COMMAND))
+        ? reply(r, command)
+        : cursor(r, command);
   }
 
   // Options that would replace what the command is, as its pipeline, are refused; a cursor of
   // its own is a document.
   private static Document notReplacing(Document options, Document command, String method, int at)
       throws SyntaxException {
-    for (var name : List.of(command.first(), PIPELINE)) {
+    for (var name : List.of(command.first(), PIPELINE_FIELD)) {
       if (options.has(name)) {
         throw new SyntaxException(method + " takes no option " + name, at);
       }
     }
-    if (options.has(CURSOR) && !(options.get(CURSOR) instanceof Document)) {
+    if (options.has(CURSOR_FIELD) && !(options.get(CURSOR_FIELD) instanceof Document)) {
       throw new SyntaxException(method + " takes a document as its cursor", at);
     }
     return options;
@@ -1137,13 +1122,9 @@ public final class Script {
     return ended(r, Request.of(command, Shape.REPLY));
   }
 
-  private static Request explain(Request explained, List<Object> args, Shell.Reader r)
-      throws SyntaxException {
+  private static Request explain(Request explained, ShellArguments args) throws SyntaxException {
     return new Request(
-        explained.database(),
-        explainOf(explained.command(), verbosity(args, r)),
-        Shape.REPLY,
-        null);
+        explained.database(), explainOf(explained.command(), verbosity(args)), Shape.REPLY, null);
   }
 
   /**
@@ -1151,66 +1132,20 @@ public final class Script {
    * to the limit of its own command alone, and runs what it explains whole.
    */
   private static Document explainOf(Document command, String verbosity) {
-    var explain = Document.of(EXPLAIN, command, VERBOSITY, verbosity);
+    var explain = Document.of(EXPLAIN_COMMAND, command, VERBOSITY_FIELD, verbosity);
     var limit = command.get(MAX_TIME_MS);
     return limit == null ? explain : explain.with(MAX_TIME_MS, limit);
   }
 
   // As explain(true) or explain(false), or explain('executionStats'): queryPlanner without one.
-  private static String verbosity(List<Object> args, Shell.Reader r) throws SyntaxException {
-    if (args.isEmpty()) {
+  private static String verbosity(ShellArguments args) throws SyntaxException {
+    if (args.values().isEmpty()) {
       return "queryPlanner";
     }
-    if (args.getFirst() instanceof Boolean all) {
+    if (args.first() instanceof Boolean all) {
       return all.booleanValue() ? "allPlansExecution" : "queryPlanner";
     }
-    return string(args, 0, EXPLAIN, r);
-  }
-
-  // The first argument, or null where there is none.
-  private static Object first(List<Object> args) {
-    return args.isEmpty() ? null : args.getFirst();
-  }
-
-  // The arguments of a call, with where each starts and where the call closes.
-  private static final class Args extends ArrayList<Object> {
-    @Serial
-    private static final long serialVersionUID = 1L;
-
-    private final transient List<Integer> starts = new ArrayList<>();
-    private transient int end;
-
-    int at(int index) {
-      return index < starts.size() ? starts.get(index) : end;
-    }
-  }
-
-  // Where an argument is, or where the reader is for arguments that are not a call's own.
-  private static int at(List<Object> args, int index, Shell.Reader r) {
-    return args instanceof Args a ? a.at(index) : r.at;
-  }
-
-  // Its arguments in parentheses, read as values.
-  private static Args arguments(Shell.Reader r) throws SyntaxException {
-    r.expect('(', "( is missing");
-    var args = new Args();
-    while (true) {
-      r.space();
-      args.end = r.at;
-      if (r.take(')')) {
-        return args;
-      }
-      args.starts.add(r.at);
-      args.add(r.value());
-      r.space();
-      args.end = r.at;
-      if (r.take(')')) {
-        return args;
-      }
-      if (!r.take(',')) {
-        throw r.error("A comma or ) is missing");
-      }
-    }
+    return args.string(0, EXPLAIN_COMMAND);
   }
 
   // The fields of the second document added to the first, which keeps its first field.
@@ -1275,44 +1210,6 @@ public final class Script {
       stages.add(arg);
     }
     return Document.array(stages);
-  }
-
-  private static Document document(List<Object> args, int index, String method, Shell.Reader r)
-      throws SyntaxException {
-    if (args.size() <= index || !(args.get(index) instanceof Document d)) {
-      throw new SyntaxException(
-          method + " needs a document in braces as its " + ordinal(index) + " argument",
-          at(args, index, r));
-    }
-    return d;
-  }
-
-  private static String string(List<Object> args, int index, String method, Shell.Reader r)
-      throws SyntaxException {
-    if (args.size() <= index || !(args.get(index) instanceof String s)) {
-      throw new SyntaxException(
-          method + " needs a string in quotes as its " + ordinal(index) + " argument",
-          at(args, index, r));
-    }
-    return s;
-  }
-
-  private static Object whole(List<Object> args, String method, Shell.Reader r)
-      throws SyntaxException {
-    if (args.isEmpty()
-        || !(args.getFirst() instanceof Integer || args.getFirst() instanceof Long)) {
-      throw new SyntaxException(method + " needs a whole number", at(args, 0, r));
-    }
-    return args.getFirst();
-  }
-
-  private static String ordinal(int index) {
-    return switch (index) {
-      case 0 -> "first";
-      case 1 -> "second";
-      case 2 -> "third";
-      default -> (index + 1) + "th";
-    };
   }
 
   /** The method a statement calls on a collection or on db, for words about it; empty for none. */

@@ -27,6 +27,8 @@ import java.util.function.Consumer;
  */
 public final class DocumentRun {
 
+  private static final String MODIFIED_COUNT = "nModified";
+
   /** The server's codes of a command that is wrong as it is written. */
   static final Set<Integer> INVALID = Set.of(2, 9, 14, 26, 59, 72, 15974, 16410, 17287, 40324);
 
@@ -222,8 +224,8 @@ public final class DocumentRun {
   // What a write changed, or why it failed for some of its documents.
   private void written(Document reply, List<Result> results, List<Message> messages) {
     long n = number(reply.get("n"));
-    if (reply.has("nModified")) {
-      long modified = number(reply.get("nModified"));
+    if (reply.has(MODIFIED_COUNT)) {
+      long modified = number(reply.get(MODIFIED_COUNT));
       long upserted = documents(reply.get("upserted")).size();
       messages.add(new Message(
           "Matched " + (n - upserted) + ", modified " + modified
@@ -311,8 +313,8 @@ public final class DocumentRun {
 
   /** What a write's reply says it changed: inserted or deleted, or modified and upserted. */
   public static long changed(Document reply) {
-    return reply.has("nModified")
-        ? number(reply.get("nModified")) + documents(reply.get("upserted")).size()
+    return reply.has(MODIFIED_COUNT)
+        ? number(reply.get(MODIFIED_COUNT)) + documents(reply.get("upserted")).size()
         : number(reply.get("n"));
   }
 

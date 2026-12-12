@@ -119,8 +119,12 @@ class DocumentConsoleTest {
     var named = offered(app, "db.getCollection('orders',).");
     assertTrue(named.containsAll(List.of("aggregate", "deleteMany")), named.toString());
     var cursor = offered(app, "db.orders.find().");
-    assertTrue(cursor.containsAll(List.of("sort", "limit", "toArray")), cursor.toString());
-    assertTrue(!cursor.contains("deleteMany"), cursor.toString());
+    assertTrue(
+        cursor.containsAll(List.of("sort", "limit", "toArray", "allowDiskUse")), cursor.toString());
+    assertFalse(cursor.contains("deleteMany"), cursor.toString());
+    var pipeline = offered(app, "db.orders.aggregate([]).hint('by_date').");
+    assertTrue(pipeline.contains("maxTimeMS"), pipeline.toString());
+    assertFalse(pipeline.contains("sort"), pipeline.toString());
     // Accepting a method with arguments places the caret inside parentheses.
     c.run(
         app,

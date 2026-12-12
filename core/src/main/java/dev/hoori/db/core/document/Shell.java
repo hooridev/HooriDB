@@ -48,7 +48,9 @@ public final class Shell {
 
   private static final String INFINITY = "Infinity";
 
-  private static final Pattern NAME = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*");
+  private static final String NUMBER_NEEDED = "A number is needed";
+
+  private static final Pattern BARE_NAME = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*");
   private static final DateTimeFormatter MILLIS =
       DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
 
@@ -73,7 +75,7 @@ public final class Shell {
 
   /** A field's name as the shell writes it: bare where it can be, else quoted. */
   public static String name(String name) {
-    return NAME.matcher(name).matches() ? name : quote(name);
+    return BARE_NAME.matcher(name).matches() ? name : quote(name);
   }
 
   /** The text in single quotes, with what needs it escaped. */
@@ -773,14 +775,14 @@ public final class Shell {
         args -> args.isEmpty() ? Bson.ObjectId.next() : Bson.ObjectId.of(text(args, 0));
 
     /** The constructors of values, by their names. */
-    static final Map<String, Constructor> MAKERS = makers();
+    static final Map<String, Constructor> MAKERS = constructors();
 
     private static void put(
         Map<String, Constructor> makers, String name, boolean offered, Maker maker) {
       makers.put(name, new Constructor(maker, offered));
     }
 
-    private static Map<String, Constructor> makers() {
+    private static Map<String, Constructor> constructors() {
       var makers = new TreeMap<String, Constructor>();
       Maker whole = args -> Long.parseLong(digits(args));
       Maker integer = args -> Integer.parseInt(digits(args));
@@ -815,8 +817,8 @@ public final class Shell {
           false,
           args -> new Bson.Binary(subtypeAt(args, 1), HexFormat.of().parseHex(text(args, 0))));
       put(makers, "Timestamp", true, Reader::timestamp);
-      put(makers, "MinKey", false, args -> Bson.Special.MIN_KEY);
-      put(makers, "MaxKey", false, args -> Bson.Special.MAX_KEY);
+      put(makers, "MinKey", false, _ -> Bson.Special.MIN_KEY);
+      put(makers, "MaxKey", false, _ -> Bson.Special.MAX_KEY);
       put(makers, "RegExp", false, regex);
       put(makers, "BSONRegExp", false, regex);
       put(makers, "Code", false, Reader::code);
@@ -854,14 +856,14 @@ public final class Shell {
 
     private static Object number(List<Object> args) {
       if (args.isEmpty()) {
-        throw new IllegalArgumentException("A number is needed");
+        throw new IllegalArgumentException(NUMBER_NEEDED);
       }
       var value = args.getFirst();
       if (value instanceof String s) {
         return Double.parseDouble(s.strip());
       }
       if (!(value instanceof Number)) {
-        throw new IllegalArgumentException("A number is needed");
+        throw new IllegalArgumentException(NUMBER_NEEDED);
       }
       return value;
     }
@@ -881,7 +883,7 @@ public final class Shell {
           }
           yield BigDecimal.valueOf(n).toBigInteger().toString();
         }
-        case null, default -> throw new IllegalArgumentException("A number is needed");
+        case null, default -> throw new IllegalArgumentException(NUMBER_NEEDED);
       };
     }
 

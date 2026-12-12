@@ -55,7 +55,7 @@ public final class DocumentSession implements AutoCloseable {
    */
   public record SampledPath(Field field, int present, int sampled) {}
 
-  private static final String CURSOR = "cursor";
+  private static final String CURSOR_FIELD = "cursor";
   private static final String AGGREGATE = "aggregate";
   private static final String PIPELINE = "pipeline";
   private static final String LIMIT = "limit";
@@ -134,26 +134,31 @@ public final class DocumentSession implements AutoCloseable {
   // What a reply says the command came to: the documents of its cursor's batch, those a write
   // changed, or nothing more.
   private static Outcome outcome(Document command, Document reply) {
-    if (reply.get("cursor") instanceof Document cursor) {
-      var batch = cursor.get("firstBatch") instanceof List<?> first
-          ? first
-          : cursor.get("nextBatch") instanceof List<?> next ? next : List.of();
+    if (reply.get(CURSOR_FIELD) instanceof Document cursor) {
       boolean more = cursor.get("id") instanceof Number id && id.longValue() != 0;
-      return new Outcome.Rows(batch.size(), more);
+      return new Outcome.Rows(batchSize(cursor), more);
     }
-    if (WRITES.contains(command.first())) {
-      // A write the server took may still have failed, in part or whole: ok, with its errors.
-      var failed = reply.get("writeErrors") instanceof List<?> errors && !errors.isEmpty()
-          ? errors.getFirst()
-          : reply.get("writeConcernError");
-      if (failed instanceof Document error) {
-        var message = error.get(ERRMSG) instanceof String s && !s.isBlank() ? s : "Write error";
-        return new Outcome.Failed(message);
-      }
-      var changed = reply.get("nModified") instanceof Number m ? m : reply.get("n");
-      return changed instanceof Number n ? new Outcome.Changed(n.longValue()) : Outcome.DONE;
+    return WRITES.contains(command.first()) ? writeOutcome(reply) : Outcome.DONE;
+  }
+
+  private static int batchSize(Document cursor) {
+    if (cursor.get("firstBatch") instanceof List<?> first) {
+      return first.size();
     }
-    return Outcome.DONE;
+    return cursor.get("nextBatch") instanceof List<?> next ? next.size() : 0;
+  }
+
+  // A server can accept a write and still report individual errors in its reply.
+  private static Outcome writeOutcome(Document reply) {
+    var failed = reply.get("writeErrors") instanceof List<?> errors && !errors.isEmpty()
+        ? errors.getFirst()
+        : reply.get("writeConcernError");
+    if (failed instanceof Document error) {
+      var message = error.get(ERRMSG) instanceof String s && !s.isBlank() ? s : "Write error";
+      return new Outcome.Failed(message);
+    }
+    var changed = reply.get("nModified") instanceof Number m ? m : reply.get("n");
+    return changed instanceof Number n ? new Outcome.Changed(n.longValue()) : Outcome.DONE;
   }
 
   // The catalog
@@ -198,7 +203,7 @@ public final class DocumentSession implements AutoCloseable {
               true,
               "authorizedCollections",
               true,
-              CURSOR,
+              CURSOR_FIELD,
               Document.EMPTY));
       var tables = new ArrayList<Table>();
       for (var d : documents) {
@@ -260,7 +265,7 @@ public final class DocumentSession implements AutoCloseable {
             collection.name(),
             PIPELINE,
             pipeline,
-            CURSOR,
+            CURSOR_FIELD,
             Document.of(BATCH_SIZE, SAMPLE)));
   }
 
@@ -283,7 +288,7 @@ public final class DocumentSession implements AutoCloseable {
           collection.name(),
           PIPELINE,
           Document.array(Document.of("$sample", Document.of("size", limit))),
-          CURSOR,
+          CURSOR_FIELD,
           Document.of(BATCH_SIZE, batch));
       try {
         return new Cursor(purpose, database, command(purpose, database, command));
@@ -314,7 +319,7 @@ public final class DocumentSession implements AutoCloseable {
           continue;
         }
         types
-            .computeIfAbsent(entry.name(), x -> new LinkedHashSet<>())
+            .computeIfAbsent(entry.name(), _ -> new LinkedHashSet<>())
             .add(Bson.type(entry.value()));
         present.merge(entry.name(), 1, Integer::sum);
       }
@@ -407,7 +412,7 @@ public final class DocumentSession implements AutoCloseable {
           || !types.containsKey(path) && types.size() >= maxPaths) {
         continue;
       }
-      types.computeIfAbsent(path, x -> new LinkedHashSet<>()).add(Bson.type(entry.value()));
+      types.computeIfAbsent(path, _ -> new LinkedHashSet<>()).add(Bson.type(entry.value()));
       present.merge(path, 1, Integer::sum);
       if (entry.value() instanceof Document sub && depth < maxDepth) {
         collectPaths(sub, path, depth + 1, maxDepth, maxPaths, types, present);
@@ -428,7 +433,7 @@ public final class DocumentSession implements AutoCloseable {
       var documents = all(
           Purpose.CATALOG,
           database(collection),
-          Document.of("listIndexes", collection.name(), CURSOR, Document.EMPTY));
+          Document.of("listIndexes", collection.name(), CURSOR_FIELD, Document.EMPTY));
       return indexes(collection, documents);
     } catch (DocumentException e) {
       if (e.kind() == DocumentException.Kind.SERVER
@@ -553,7 +558,8 @@ public final class DocumentSession implements AutoCloseable {
       var documents = all(
           Purpose.ROWS,
           database(collection),
-          Document.of(AGGREGATE, collection.name(), PIPELINE, pipeline, CURSOR, Document.EMPTY));
+          Document.of(
+              AGGREGATE, collection.name(), PIPELINE, pipeline, CURSOR_FIELD, Document.EMPTY));
       return documents.isEmpty() || !(documents.getFirst().get("n") instanceof Number n)
           ? 0
           : n.longValue();
@@ -753,7 +759,7 @@ public final class DocumentSession implements AutoCloseable {
     Cursor(Purpose purpose, String database, Document reply) {
       this.purpose = purpose;
       this.database = database;
-      var cursor = reply.get(CURSOR) instanceof Document c ? c : Document.EMPTY;
+      var cursor = reply.get(CURSOR_FIELD) instanceof Document c ? c : Document.EMPTY;
       this.id = cursor.get("id") instanceof Number n ? n.longValue() : 0;
       var ns = cursor.get("ns") instanceof String s ? s : "";
       int dot = ns.indexOf('.');
@@ -790,7 +796,7 @@ public final class DocumentSession implements AutoCloseable {
           purpose,
           database,
           Document.of("getMore", id, "collection", collection, BATCH_SIZE, count));
-      var cursor = reply.get(CURSOR) instanceof Document c ? c : Document.EMPTY;
+      var cursor = reply.get(CURSOR_FIELD) instanceof Document c ? c : Document.EMPTY;
       id = cursor.get("id") instanceof Number n ? n.longValue() : 0;
       batch = documents(cursor.get("nextBatch"));
       return !batch.isEmpty();

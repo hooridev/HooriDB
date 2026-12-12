@@ -22,6 +22,10 @@ import java.util.regex.Pattern;
  */
 public final class DocumentFilters {
 
+  private static final String REGEX_OPERATOR = "$regex";
+  private static final String DECIMAL_TYPE = "decimal";
+  private static final String DECIMAL_NEEDED = "expects a decimal number: ";
+
   private static final String REGEX_META = "\\.^$*+?()[]{}|";
   private static final Pattern INTEGER = Pattern.compile("[+-]?\\d+");
   private static final Pattern DECIMAL =
@@ -32,7 +36,7 @@ public final class DocumentFilters {
   private static final BigInteger MAX_LONG = BigInteger.valueOf(Long.MAX_VALUE);
   // Every whole number up to 2^53 a double holds exactly; of those above, some round.
   private static final BigDecimal EXACT_DOUBLE = BigDecimal.valueOf(1L << 53);
-  private static final Set<String> NUMERIC_TYPES = Set.of("int", "long", "double", "decimal");
+  private static final Set<String> NUMERIC_TYPES = Set.of("int", "long", "double", DECIMAL_TYPE);
 
   private enum ValueType {
     STRING,
@@ -275,8 +279,8 @@ public final class DocumentFilters {
       return entry(new ColumnFilter(field, nested), zone);
     }
     var positive = entry(new ColumnFilter(field, inner), zone).value();
-    if (positive instanceof Document doc && doc.has("$regex")) {
-      var pattern = (String) doc.get("$regex");
+    if (positive instanceof Document doc && doc.has(REGEX_OPERATOR)) {
+      var pattern = (String) doc.get(REGEX_OPERATOR);
       var options = doc.get("$options") instanceof String o ? o : "";
       // MongoDB requires a BSON RegExp inside $not, not { $regex, $options }.
       return new Document.Entry(
@@ -373,9 +377,9 @@ public final class DocumentFilters {
   // The widest of number types, so that every sampled value fits.
   private static ValueType widest(Set<String> numbers) {
     if (numbers.contains("double")) {
-      return numbers.contains("decimal") ? ValueType.DECIMAL_AND_DOUBLE : ValueType.DOUBLE;
+      return numbers.contains(DECIMAL_TYPE) ? ValueType.DECIMAL_AND_DOUBLE : ValueType.DOUBLE;
     }
-    if (numbers.contains("decimal")) {
+    if (numbers.contains(DECIMAL_TYPE)) {
       return ValueType.DECIMAL;
     }
     return numbers.contains("long") ? ValueType.LONG : ValueType.INT;
@@ -487,13 +491,13 @@ public final class DocumentFilters {
   private static Bson.Decimal128 parseDecimal(String name, String raw) throws QueryException {
     var s = raw.strip();
     if (!DECIMAL.matcher(s).matches()) {
-      throw refused(name, "expects a decimal number: " + raw);
+      throw refused(name, DECIMAL_NEEDED + raw);
     }
     BigDecimal number;
     try {
       number = new BigDecimal(s);
     } catch (NumberFormatException _) {
-      throw refused(name, "expects a decimal number: " + raw);
+      throw refused(name, DECIMAL_NEEDED + raw);
     }
     // A Decimal128 keeps 34 digits, and BSON refuses to round.
     try {
@@ -501,7 +505,7 @@ public final class DocumentFilters {
         throw refused(name, "takes at most 34 significant digits: " + raw);
       }
     } catch (ArithmeticException _) {
-      throw refused(name, "expects a decimal number: " + raw);
+      throw refused(name, DECIMAL_NEEDED + raw);
     }
     return new Bson.Decimal128(s);
   }
@@ -552,6 +556,6 @@ public final class DocumentFilters {
   }
 
   private static Document regex(String pattern) {
-    return Document.of("$regex", pattern, "$options", "i");
+    return Document.of(REGEX_OPERATOR, pattern, "$options", "i");
   }
 }

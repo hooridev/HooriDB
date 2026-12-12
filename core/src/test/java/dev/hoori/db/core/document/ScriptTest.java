@@ -307,6 +307,19 @@ class ScriptTest {
   }
 
   @Test
+  void cursorOptionsKeepTheirValuesAndCompatibilityCallsLeaveTheRequestAlone() throws Exception {
+    var query = Script.parse("db.a.find().project({ name: 1 }).allowDiskUse()");
+    assertEquals(Document.of("name", 1), query.command().get("projection"));
+    assertEquals(true, query.command().get("allowDiskUse"));
+    var pipeline = Script.parse("db.a.aggregate([]).allowDiskUse(false)");
+    assertEquals(false, pipeline.command().get("allowDiskUse"));
+    assertEquals(
+        pipeline,
+        Script.parse(
+            "db.a.aggregate([]).allowDiskUse(false).pretty().toArray().batchSize(10).readPref('primary').noCursorTimeout()"));
+  }
+
+  @Test
   void readsAreLetThrough() throws Exception {
     for (var statement : List.of(
         "db.a.find()",
