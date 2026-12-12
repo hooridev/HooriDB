@@ -2,35 +2,20 @@ package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
 import static com.rethinkj.ui.El.row;
-import static com.rethinkj.ui.kit.Button.Variant.GHOST;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
-import com.rethinkj.ui.FieldState;
 import com.rethinkj.ui.Key;
-import com.rethinkj.ui.Len;
-import com.rethinkj.ui.Side;
-import com.rethinkj.ui.Style;
-import com.rethinkj.ui.kit.Breadcrumb;
-import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
-import com.rethinkj.ui.kit.Card;
-import com.rethinkj.ui.kit.Completion;
 import com.rethinkj.ui.kit.ConditionBuilder;
 import com.rethinkj.ui.kit.DataGrid;
-import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.EmptyState;
 import com.rethinkj.ui.kit.Format;
-import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
-import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Symbol;
-import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
-import com.rethinkj.ui.kit.Toolbar;
-import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Index;
@@ -139,7 +124,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   record Failure(Problem problem, String detail) {}
 
   private static final String DISCONNECTED = "Disconnected";
-  private static final String REFRESH = "refresh";
+  private static final String REFRESH_ACTION = "refresh";
 
   final UUID id;
   Table table; // its kind may change, as a table replaced by a view of its name
@@ -190,15 +175,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   final DocumentPresentation.Summed summed = new DocumentPresentation.Summed();
   final DataGrid.Find find = new DataGrid.Find();
   private Cells.Moments momentsShown; // as the grid last showed moments
-  private final Breadcrumb.State breadcrumb = new Breadcrumb.State();
   final Menu.State menu = new Menu.State();
   final Menu.State treeMenu = new Menu.State();
-  private final Menu.State exportMenu = new Menu.State();
-  private final Toolbar.State tools = new Toolbar.State(); // what does not fit goes into More
   final ValuePanel value = new ValuePanel();
   final ForeignKeys.Preview related = new ForeignKeys.Preview(this);
-  private boolean stackedFilters;
-  private boolean filtersHidden;
   Rows.Filter filter = Rows.Filter.NONE; // the clauses applied to reads and counts
   private int query; // counts the applied queries, so that JSON and Tree start anew with each
   private List<Sort> sorted = List.of(); // the header sort that made the applied order
@@ -206,8 +186,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   private String manualWhere = ""; // hand-written WHERE/Filter text joined with headerFilters
   private String refused; // why the clauses last submitted were refused, or null
   private String unapplied; // why a WHERE from foreign key navigation was not applied, or null
-  private final Clause where;
-  private final Clause order;
+  private final TableView display;
   private Whole whole; // the current cell's whole value, for the value panel; or null
   private boolean reread; // a commit changed a key, inserted, or deleted: read the rows anew
   final ResultEdits edits = new ResultEdits();
@@ -219,46 +198,6 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   // Original rows moved out of originals on undo or Revert while GridChanges can still undo/redo
   // them.
   private final Map<Integer, List<Object>> undone = new HashMap<>();
-
-  /** One clause field (WHERE/ORDER BY or Filter/Sort) with its caret and completions. */
-  private static final class Clause {
-    final String key;
-    final String sqlKeyword;
-    final String documentLabel;
-    String text = "";
-    int caret;
-    // Its caret, selection and undo history, kept with the tab when it is hidden or torn off.
-    FieldState field = new FieldState();
-    final Completion.State completion = new Completion.State().openAfter(".");
-    final Suggestions suggestions;
-
-    Clause(TableTab tab, String key, String sqlKeyword, String documentLabel) {
-      this.key = key;
-      this.sqlKeyword = sqlKeyword;
-      this.documentLabel = documentLabel;
-      this.suggestions = new Suggestions(tab);
-    }
-
-    String label(boolean ofDocuments) {
-      return ofDocuments ? documentLabel : sqlKeyword;
-    }
-
-    // The text as applied from elsewhere, with the caret at its end. Its undo history starts anew,
-    // also where the text is the one it held: what a header filter, the conditions or a key applied
-    // is taken back by their chips and arrows, which Control+Z would leave behind.
-    void set(String value) {
-      text = value;
-      caret = value.length();
-      field = new FieldState();
-      field.select(caret, caret);
-      completion.close();
-    }
-
-    void close() {
-      completion.close();
-      suggestions.close();
-    }
-  }
 
   /** One column of a header sort, by name, so that its arrow follows the applied order. */
   private record Sort(String column, boolean descending) {}
@@ -285,8 +224,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     this.id = id;
     this.table = table;
     this.presentation = new DocumentPresentation(initial);
-    this.where = new Clause(this, "where", "WHERE", "Filter");
-    this.order = new Clause(this, "order", "ORDER BY", "Sort");
+    display = new TableView(this);
   }
 
   /** A tab for the table or collection, starting in the configured view for documents. */
@@ -961,8 +899,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     stop();
     closeDocumentDialog();
     clearEdits();
-    where.close();
-    order.close();
+    display.close();
     pages.clear();
     documents.clear();
   }
@@ -978,7 +915,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     if (s.guard.asks(
         s,
-        new Guard.Act(REFRESH, this),
+        new Guard.Act(REFRESH_ACTION, this),
         table.name() + " is refreshed",
         List.of(this),
         () -> refresh(s),
@@ -1001,7 +938,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     if (s.guard.asks(
         s,
-        new Guard.Act(REFRESH, this),
+        new Guard.Act(REFRESH_ACTION, this),
         table.name() + " is refreshed",
         List.of(this),
         () -> replace(s, next),
@@ -1012,7 +949,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     open(s, true);
   }
 
-  private boolean canApply(State s) {
+  boolean canApply(State s) {
     return !closed
         && s.catalog.connected(id)
         && preview == null
@@ -1030,7 +967,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     if (!canApply(s) || profile == null) {
       return;
     }
-    var next = new Rows.Filter(where.text.strip(), order.text.strip());
+    var next = new Rows.Filter(display.where.text(), display.order.text());
     var keptSort = !sorted.isEmpty() && next.order().equals(orderText(profile.provider(), sorted))
         ? sorted
         : List.<Sort>of();
@@ -1043,7 +980,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
    */
   private boolean owned() {
     return (!headerFilters.isEmpty() || !conditions.rest.isEmpty())
-        && where.text.strip().equals(filter.where())
+        && display.where.text().equals(filter.where())
         && headerFilters.stream().allMatch(f -> columnIndex(f.column()) >= 0);
   }
 
@@ -1057,7 +994,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     if (!closed && s.catalog.connected(id) && s.profile(id) != null) {
       var locked = s.guard.locked(this);
       if (preview != null || documentDialog != null || locked != null) {
-        where.set(trimmed);
+        display.where.set(trimmed);
         refused = null;
         if (preview != null) {
           unapplied = "The filter was not applied while DML Preview is open. Press Enter in WHERE"
@@ -1077,7 +1014,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
 
   /** Drops the note of an unapplied WHERE once the WHERE field holds the applied one. */
   private void settleUnapplied() {
-    if (where.text.strip().equals(filter.where())) {
+    if (display.where.text().equals(filter.where())) {
       unapplied = null;
     }
   }
@@ -1143,7 +1080,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
    * Applies header filters by writing them into WHERE or Filter, joined with AND to any
    * hand-written text, while keeping the applied order.
    */
-  private void filter(State s, List<DataGrid.Filter> nextList) {
+  void filter(State s, List<DataGrid.Filter> nextList) {
     var profile = s.profile(id);
     if (!canApply(s) || profile == null || columns == null) {
       return;
@@ -1159,7 +1096,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     // edited by hand is new hand-written text, to which every filter the grid gives is joined;
     // else the builder's clause beyond the header filters stays beside them.
     boolean owned = owned();
-    String base = owned ? manualWhere : where.text.strip();
+    String base = owned ? manualWhere : display.where.text();
     var rest = owned ? conditions.rest : ConditionsDialog.Rest.NONE;
     List<HeaderFilter> nextFilters = List.copyOf(incoming);
     String clause;
@@ -1176,13 +1113,12 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   }
 
   /** Opens the condition builder dialog, starting a background sample of nested paths on MongoDB. */
-  private void openConditions(State s) {
+  void openConditions(State s) {
     var profile = s.profile(id);
     if (!canApply(s) || profile == null || columns == null) {
       return;
     }
-    where.completion.close();
-    order.completion.close();
+    display.closeCompletions();
     var provider = profile.provider();
     conditions.start(
         owned()
@@ -1295,7 +1231,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     if (conditions.draft.conditions().isEmpty() && !owned) {
       return; // the builder adds nothing and owns nothing in the field
     }
-    String base = owned ? manualWhere : where.text.strip();
+    String base = owned ? manualWhere : display.where.text();
     Function<String, Field> fieldOfName = name -> fieldByName(name, provider);
     // Header filters the builder could not show stay as they are, beside what it gives.
     var kept = owned
@@ -1354,11 +1290,11 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     if (checked.equals(filter) && failure == null) {
       if (syncWhere) {
-        where.set(checked.where());
+        display.where.set(checked.where());
         made(made);
       }
       if (syncOrder) {
-        order.set(checked.order());
+        display.order.set(checked.order());
         sorted = nextSorted;
       }
       settleUnapplied();
@@ -1374,10 +1310,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       return;
     }
     if (syncWhere) {
-      where.set(checked.where());
+      display.where.set(checked.where());
     }
     if (syncOrder) {
-      order.set(checked.order());
+      display.order.set(checked.order());
     }
     sorted = nextSorted;
     made(made);
@@ -1544,8 +1480,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     return keys;
   }
 
-  private List<DataGrid.Filter> activeFilters(boolean ofDocuments) {
-    if (headerFilters.isEmpty() || !where.text.strip().equals(filter.where())) {
+  List<DataGrid.Filter> activeFilters(boolean ofDocuments) {
+    if (headerFilters.isEmpty() || !display.where.text().equals(filter.where())) {
       return List.of();
     }
     var active = new ArrayList<DataGrid.Filter>(headerFilters.size());
@@ -1658,17 +1594,20 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     };
   }
 
-  /** The tab's content: its toolbar, why it cannot read, the grid or documents, and its status line. */
   El view(State s, App<State> app) {
-    Theme t = Theme.CURRENT.get();
-    var connected = s.catalog.connected(id);
-    var profile = s.profile(id);
-    boolean ofDocuments = profile != null && Language.of(profile.provider()).documents();
+    return display.render(s, app);
+  }
+
+  String countProblem() {
+    return counting == null ? countFailure : null;
+  }
+
+  DocumentPresentation.View present(State s, App<State> app, boolean ofDocuments) {
     // Loading cells only while something is read, or was: not for a table that failed at once.
     // Built before the toolbar so JSON and Tree views update their active document on the first
     // frame after switching modes or turning pages.
     boolean readable = columns != null && (fields != null || failure == null);
-    DocumentPresentation.View presented = readable
+    return readable
         ? presentation.view(
             app,
             Cells.Moments.of(s),
@@ -1676,351 +1615,13 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
             () -> gridView(s, app, ofDocuments),
             () -> documentPage(s))
         : null;
-    El top = toolbar(s, connected, ofDocuments, showsGrid(presented, ofDocuments));
-    El line = ConnectionColors.line(s.color(id));
-    El content = col().grow(1).minSize(0, 0).child(top);
-    filtersHidden &= canHideFilters();
-    if (!filtersHidden) {
-      content.child(Card.filters(filters(s, app, ofDocuments)).shrink(0));
-    }
-    addFilterBar(content, s, ofDocuments);
-    content.child(line == null ? Divider.divider() : line);
-    El note = note(s, connected, ofDocuments);
-    if (note != null) {
-      content.child(col().padding(t.space().m()).shrink(0).child(note));
-    }
-    El writeProblem = ResultEdits.writeProblemCallout(edits);
-    if (writeProblem != null) {
-      content.child(writeProblem);
-    }
-    content.child(documentProblem(t));
-    content.child(presented != null ? presented.body() : openingBody());
-    El rowsStatus = Label.label(Label.Variant.MUTED, rowsText(ofDocuments))
-        .key("rows-status")
-        .ellipsis();
-    if (counting == null && countFailure != null) {
-      rowsStatus =
-          Tooltip.tooltip(rowsStatus, CatalogTree.join(rowsText(ofDocuments), countFailure));
-    }
-    // What the rows rest on keeps half the footer, so the texts at its end give way first; a
-    // longer status, such as an estimate, is still cut and leaves the paging inside the card.
-    rowsStatus.style().minWidth = Len.percent(0.5f);
-    var edited = edits.barShown(this) ? new ArrayList<El>() : null;
-    var footer = footer(s, ofDocuments, presented, edited);
-    if (edited != null) {
-      ResultEdits.addBar(content, edited);
-    }
-    return content.child(Card.footer(rowsStatus, footer.toArray(El[]::new)));
-  }
-
-  /** Adds the header filter chips above the view while header filters are active. */
-  private void addFilterBar(El content, State s, boolean ofDocuments) {
-    var active = columns == null ? List.<DataGrid.Filter>of() : activeFilters(ofDocuments);
-    if (active.isEmpty()) {
-      return;
-    }
-    var cols = columns.stream()
-        .map(c -> new DataGrid.Column(c.name(), 0, DataGrid.DataType.TEXT, row -> ""))
-        .toList();
-    content.child(
-        Card.filters(DataGrid.filterBar(cols, active, next -> filter(s, next))).shrink(0));
-  }
-
-  private boolean canHideFilters() {
-    return where.text.isBlank() && order.text.isBlank() && filter.empty();
-  }
-
-  /** The WHERE/ORDER BY or Filter/Sort fields above the view. */
-  private El filters(State s, App<State> app, boolean ofDocuments) {
-    Theme t = Theme.CURRENT.get();
-    return (stackedFilters ? col() : row().align(Style.Align.CENTER))
-        .key("filter-bar")
-        .onResize((w, _) -> stackedFilters = w < 20 * t.size().control())
-        .grow(1)
-        .minSize(0, 0)
-        .gap(t.space().m())
-        .child(clauseGroup(s, app, where, 3, ofDocuments))
-        .child(clauseGroup(s, app, order, 2, ofDocuments));
-  }
-
-  /** Whether the tab shows its rows in the grid, whose columns the toolbar then chooses. */
-  private boolean showsGrid(DocumentPresentation.View presented, boolean ofDocuments) {
-    return presented != null && (!ofDocuments || presentation.isGrid());
-  }
-
-  /**
-   * The tab's top toolbar: an interactive path breadcrumb at the start, the chooser of the columns
-   * and how documents show, and its actions at the end, which move into a More menu where they do
-   * not fit.
-   */
-  private El toolbar(State s, boolean connected, boolean ofDocuments, boolean grid) {
-    Theme t = Theme.CURRENT.get();
-    var bar =
-        row().padding(t.space().m(), t.space().xl()).gap(t.space().m()).align(Style.Align.CENTER);
-    bar.style().minHeight = Len.px(t.size().control() + 2 * t.space().m());
-    bar.child(Breadcrumb.breadcrumb(breadcrumb, crumbs(s)).minSize(0, 0));
-    // No item of the kit's toolbar holds a popover's button or a switcher, so they stay in place.
-    if (grid) {
-      bar.child(layout.button().shrink(0));
-    }
-    if (ofDocuments) {
-      bar.child(presentation.switcher("shown", v -> show(s, v)).shrink(0));
-    }
-    // Of no width of its own, it takes what the rest leaves and shows what fits of it, keeping
-    // room for More, so that a long path shortens before More goes.
-    return bar.child(Toolbar.toolbar(tools, "Table", tools(s, connected, ofDocuments))
-        .key("table-actions")
-        // The document switcher leaves less space to share with the breadcrumb.
-        .grow(ofDocuments ? 2 : 1)
-        .basis(0)
-        .minSize(t.size().control(), 0));
-  }
-
-  private List<Breadcrumb.Crumb> crumbs(State s) {
-    var siblings = siblings(s);
-    var tableCrumb =
-        Breadcrumb.crumb(table.name(), null).icon(CatalogModel.tableIcon(s, id, table));
-    return switch (table.container()) {
-      case Schema x -> {
-        var schemaCrumb = Breadcrumb.crumb(x.name(), null).icon(Glyphs.SCHEMA);
-        if (!siblings.isEmpty()) {
-          schemaCrumb = schemaCrumb.children(() -> siblingItems(s, siblings));
-        }
-        yield List.of(
-            Breadcrumb.crumb(x.database().name(), null).icon(Symbol.DATABASE),
-            schemaCrumb,
-            tableCrumb);
-      }
-      case dev.hoori.db.core.catalog.Database d -> {
-        var dbCrumb = Breadcrumb.crumb(d.name(), null).icon(Symbol.DATABASE);
-        if (!siblings.isEmpty()) {
-          dbCrumb = dbCrumb.children(() -> siblingItems(s, siblings));
-        }
-        yield List.of(dbCrumb, tableCrumb);
-      }
-    };
-  }
-
-  private List<Table> siblings(State s) {
-    var live = s.catalog.live(id);
-    if (live == null) {
-      return List.of();
-    }
-    Node parent = switch (table.container()) {
-      case Schema x -> new Node.OfSchema(id, x);
-      case dev.hoori.db.core.catalog.Database d -> new Node.OfDatabase(id, d);
-    };
-    if (!(live.levels.get(parent) instanceof CatalogTree.Read(var children))) {
-      return List.of();
-    }
-    var tables = new ArrayList<Table>();
-    for (var child : children) {
-      if (child instanceof Node.OfTable ofTable) {
-        tables.add(ofTable.table());
-      }
-    }
-    return tables;
-  }
-
-  private List<Menu.Item> siblingItems(State s, List<Table> tables) {
-    var group = s.tabs.groupOf(this);
-    var target = group == null ? s.tabs.main().active() : group;
-    var items = new ArrayList<Menu.Item>(tables.size());
-    for (var candidate : tables) {
-      items.add(Menu.item(candidate.name(), () -> s.openTable(id, candidate, target))
-          .icon(CatalogModel.tableIcon(s, id, candidate))
-          .checked(candidate.equals(table)));
-    }
-    return items;
-  }
-
-  private El clauseGroup(State s, App<State> app, Clause clause, float grow, boolean ofDocuments) {
-    Theme t = Theme.CURRENT.get();
-    El heading = row()
-        .h(t.size().control())
-        .padding(0, t.space().s())
-        .align(Style.Align.CENTER)
-        .radius(t.radius().small())
-        .fill(t.surface().band())
-        .border(t.size().stroke(), t.border().subtle())
-        .shrink(0)
-        .child(Label.label(Label.Variant.MUTED, clause.label(ofDocuments).toUpperCase(Locale.ROOT))
-            .font(t.type().mono().font().get())
-            .fontSize(t.type().small().size()));
-    El group = (stackedFilters ? row() : row().grow(grow).basis(0))
-        .minSize(0, 0)
-        .gap(t.space().xs())
-        .align(Style.Align.CENTER)
-        .child(heading)
-        .child(clauseField(s, app, clause, ofDocuments));
-    if (clause == where) {
-      var profile = s.profile(id);
-      boolean enabled = canApply(s) && profile != null && columns != null;
-      group.child(
-          button(GHOST, Symbol.FILTER, "Conditions…", enabled ? () -> openConditions(s) : null)
-              .key("conditions")
-              .shrink(0));
-    }
-    return group;
-  }
-
-  private El clauseField(State s, App<State> app, Clause clause, boolean ofDocuments) {
-    Theme t = Theme.CURRENT.get();
-    var profile = s.profile(id);
-    boolean connected = profile != null && s.catalog.connected(id);
-    if (!connected && clause.completion.isOpen()) {
-      clause.completion.close();
-    }
-    El field = TextField.textField(clause.text, null, connected ? v -> clause.text = v : null)
-        .key(clause.key)
-        .label(clause.label(ofDocuments))
-        .font(t.type().mono().font().get())
-        .fontSize(t.type().mono().size())
-        .codeWords()
-        .fieldState(clause.field)
-        .onSelect((caret, anchor) -> clause.caret = caret)
-        .grow(1)
-        .basis(0)
-        .minSize(0, 0);
-    field.style().width = Len.AUTO;
-    if (profile != null) {
-      var syntax = Syntax.of(profile.provider());
-      field.highlight(syntax, syntax);
-    }
-    if (!clause.completion.isOpen()) {
-      clause.suggestions.forget();
-      clause.completion.loading(false);
-    }
-    return connected ? completing(s, app, profile.provider(), clause, field) : field;
-  }
-
-  /**
-   * The field applies the clauses with Enter, and completes them as the console does a statement
-   * of the table's SELECT or collection's find/sort, whose list takes Enter first while it is open.
-   */
-  private El completing(State s, App<State> app, Provider provider, Clause clause, El field) {
-    field.onKey(k -> {
-      if (k.modifiers() == 0 && k.name().equals("Enter")) {
-        apply(s);
-        return true;
-      }
-      return false;
-    });
-    clause.completion.openAfter(Language.of(provider).opensCompletion());
-    var prefix = completionPrefix(provider, clause);
-    var database = table.container().database().name();
-    El completing =
-        Completion.completeWithContext(app, field, clause.caret, clause.completion, context -> {
-          if (SqlAssist.suppressTrigger(context)) {
-            return List.of();
-          }
-          var entries = clause.suggestions.at(
-              s,
-              provider,
-              database,
-              prefix + clause.text,
-              prefix.length() + Math.min(clause.caret, clause.text.length()),
-              context.word(),
-              -prefix.length());
-          clause.completion.loading(clause.suggestions.loading(s));
-          return entries;
-        });
-    return completing.onKeyFirst(k -> {
-      if (k.name().equals("Space") && k.modifiers() == Key.CONTROL) {
-        clause.suggestions.forget();
-      }
-      return false;
-    });
-  }
-
-  private String completionPrefix(Provider provider, Clause clause) {
-    if (Language.of(provider).documents()) {
-      var target = "db.getCollection(" + Shell.quote(table.name()) + ")";
-      return clause == where ? target + ".find(" : target + ".find({}).sort(";
-    }
-    return "SELECT * FROM " + Rows.qualified(provider, table) + " AS " + Rows.ALIAS + " "
-        + clause.sqlKeyword + " ";
-  }
-
-  // Why an edit, copy or delete dialog did not open, until dismissed; or null.
-  private El documentProblem(Theme t) {
-    if (documentProblem == null) {
-      return null;
-    }
-    return col()
-        .padding(t.space().s())
-        .shrink(0)
-        .child(Callout.callout(
-                Callout.Kind.DANGER,
-                documentProblem.title(),
-                documentProblem.text(),
-                button(SECONDARY, "Dismiss", () -> documentProblem = null)
-                    .key("dismiss-document-problem"))
-            .key("document-tab-problem"));
-  }
-
-  private void layoutActions(State s, boolean ofDocuments, List<Toolbar.Item> items) {
-    if (layout.customized()) {
-      items.add(
-          Toolbar.button(Symbol.ARROW_UNDO, "Reset table layout", () -> layout.reset(s, this)));
-    }
-    if (!ofDocuments && canHideFilters()) {
-      items.add(Toolbar.button(
-          Symbol.FILTER,
-          filtersHidden ? "Show filters" : "Hide filters",
-          () -> filtersHidden = !filtersHidden));
-    }
-  }
-
-  /** The toolbar's actions, at its end: document edits, Explain, Open in console, and Refresh. */
-  private List<Toolbar.Item> tools(State s, boolean connected, boolean ofDocuments) {
-    var items = new ArrayList<Toolbar.Item>();
-    items.add(Toolbar.spacer());
-    layoutActions(s, ofDocuments, items);
-    if (ofDocuments && canEditDocuments(s)) {
-      items.addAll(documentActions(s, connected));
-    }
-    if (ofDocuments) {
-      items.add(
-          Toolbar.button(Symbol.FLASH, "Explain", connected ? () -> explainInConsole(s) : null));
-    } else {
-      if (table.kind() == Table.Kind.TABLE) {
-        items.add(related.tool(s));
-      }
-      items.add(exportMenu(s));
-    }
-    items.add(Toolbar.button(Symbol.CODE, "Open in console", () -> openInConsole(s)));
-    items.add(Toolbar.button(Symbol.ARROW_CLOCKWISE, "Refresh", connected ? () -> refresh(s) : null)
-        .options(Button.options()
-            .state(opening != null && connected ? Button.State.BUSY : Button.State.READY)));
-    return items;
-  }
-
-  // Insert, and Edit, Copy and Delete of the current document.
-  private List<Toolbar.Item> documentActions(State s, boolean connected) {
-    boolean free = connected && documentDialog == null && s.guard.locked(this) == null;
-    Document current = free ? currentDocument() : null;
-    return List.of(
-        Toolbar.button(Symbol.ADD, "Insert document", free ? () -> openInsertDocument(s) : null),
-        Toolbar.button(
-            Symbol.EDIT,
-            "Edit document",
-            current != null ? () -> openEditDocument(s, current) : null),
-        Toolbar.button(
-            Symbol.COPY,
-            "Copy document",
-            current != null ? () -> openCopyDocument(s, current) : null),
-        Toolbar.button(
-            Symbol.DELETE,
-            "Delete document",
-            current != null ? () -> openDeleteDocument(s, current) : null));
   }
 
   /**
    * Opens a console on this table's or collection's connection and database with its query and
    * caret at end, or appends it to an open console on that database when the setting reuses one.
    */
-  private void openInConsole(State s) {
+  void openInConsole(State s) {
     var profile = s.profile(id);
     var group = s.tabs.groupOf(this);
     if (profile == null || group == null) {
@@ -2033,7 +1634,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   }
 
   /** Explain: the plan of the applied Filter and Sort, in a console of its own. */
-  private void explainInConsole(State s) {
+  void explainInConsole(State s) {
     var group = s.tabs.groupOf(this);
     if (s.profile(id) != null && group != null) {
       // In the order the tab reads its pages in, whose plan it is.
@@ -2081,81 +1682,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     return statement.toString();
   }
 
-  /** Placeholder body before columns are known: skeleton while opening, else empty. */
-  private El openingBody() {
-    if (opening != null) {
-      return Skeletons.grid("Reading " + table.name());
-    }
-    return col().grow(1);
-  }
-
-  /** The status line after the number of rows: what it says, the last read, edits, and paging. */
-  private List<El> footer(
-      State s, boolean ofDocuments, DocumentPresentation.View presented, List<El> edited) {
-    var end = new ArrayList<El>();
-    if (said != null) {
-      end.add(Label.label(Label.Variant.MUTED, said).key("said"));
-    }
-    // The spinner apart from its text, so that the footer can shorten the text in a narrow tab.
-    if (busy()) {
-      end.add(Progress.spinner().label("Reading"));
-    }
-    String read = busy() ? "Reading rows…" : readText(ofDocuments);
-    end.add(Label.label(Label.Variant.MUTED, read).key("read-status"));
-    if (!ofDocuments && fields != null) {
-      ResultEdits.editControls(s, this, this, end, edited);
-    } else if (ofDocuments && fields != null) {
-      String why = documentReadOnlyReason(s);
-      if (why != null) {
-        end.add(Tooltip.whenShortened(
-            Label.label(Label.Variant.MUTED, why).key("edit-status").ellipsis(), why));
-      }
-    }
-    if (presented != null) {
-      end.addAll(presented.footer());
-    }
-    return end;
-  }
-
-  private Toolbar.Item exportMenu(State s) {
-    boolean ready = columns != null && !pages.isEmpty();
-    var profile = s.profile(id);
-    var provider = profile == null ? null : profile.provider();
-    var cols =
-        columns == null ? List.<String>of() : columns.stream().map(Column::name).toList();
-    var target = provider == null ? table.name() : Rows.qualified(provider, table);
-    var moments = Cells.Moments.of(s);
-    var items = ready
-        ? List.of(
-            Menu.item(
-                "Copy as CSV",
-                () -> copyExport(
-                    s, "CSV", loaded -> Export.csv(cols, loaded, v -> Cells.text(v, moments)))),
-            Menu.item(
-                "Copy as JSON",
-                () -> copyExport(
-                    s, "JSON", loaded -> Export.json(cols, loaded, v -> Cells.text(v, moments)))),
-            Menu.item(
-                "Copy as Markdown",
-                () -> copyExport(
-                    s,
-                    "Markdown",
-                    loaded -> Export.markdown(cols, loaded, v -> Cells.text(v, moments)))),
-            Menu.item(
-                "Copy as SQL INSERT",
-                () -> copyExport(
-                    s,
-                    "SQL INSERT",
-                    loaded -> Export.sqlInsertsForFields(
-                        target, provider, fields, loaded, v -> Cells.text(v, moments)))))
-        : List.<Menu.Item>of();
-    return Toolbar.menu(Symbol.ARROW_EXPORT_LTR, "Export", exportMenu, items)
-        .options(Button.options()
-            .state(ready ? Button.State.READY : Button.State.DISABLED)
-            .opens(Side.BOTTOM, Style.Align.END));
-  }
-
-  private void copyExport(
+  void copyExport(
       State s, String format, java.util.function.Function<List<List<Object>>, String> formatter) {
     var loaded = new ArrayList<List<Object>>();
     pages.entrySet().stream()
@@ -2456,7 +1983,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   }
 
   /** What the last read took. */
-  private String readText(boolean documents) {
+  String readText(boolean documents) {
     if (took < 0) {
       return "";
     }
@@ -2465,7 +1992,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   }
 
   /** Why the tab cannot read, with what the user can do; null while it can. */
-  private El note(State s, boolean connected, boolean ofDocuments) {
+  El note(State s, boolean connected, boolean ofDocuments) {
     var name = table.name();
     if (!connected) {
       boolean connecting = s.catalog.active(id);
@@ -2835,7 +2362,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         && table.kind() == Table.Kind.TABLE;
   }
 
-  private String documentReadOnlyReason(State s) {
+  String documentReadOnlyReason(State s) {
     var profile = s.profile(id);
     if (profile == null) {
       return null;
