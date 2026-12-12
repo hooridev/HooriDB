@@ -1197,12 +1197,13 @@ class TableTabEditTest {
     // Page 0 comes back where undo history was: the history is forgotten.
     tab.pages.remove(0L);
     c.run(app, scroll(300) + SETTLE + scroll(0) + SETTLE);
-    assertEquals(0, tab.edits.undoable);
+    assertFalse(tab.edits.changes.canUndo());
+    assertFalse(tab.edits.changes.canRedo());
 
     // Unmarking id 6 shows its edit again; undo takes back only the unmarking.
     c.run(app, "press #cell-5-1\nframe\nkey - control\nframe\nsnap unmarked\n");
     String unmarked = c.tree("unmarked");
-    assertEquals(1, tab.edits.undoable, "undoable after unmark");
+    assertTrue(tab.edits.changes.canUndo(), "undoable after unmark");
     assertTrue(cell(unmarked, 5, 1).contains("\"Edited 6\""), unmarked);
     assertTrue(cell(unmarked, 11, 1).contains("\"New\""), unmarked);
     c.run(app, "key Z control\nframe\nkey Z control\nframe\nsnap undone\n");

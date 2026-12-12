@@ -53,7 +53,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
@@ -151,13 +150,19 @@ final class ResultEdits {
     }
 
     /** Called before staging an edit or delete on base {@code position}, to keep its original row. */
-    default void beforeStage(State s, int position) {}
+    default void beforeStage(int position) {
+      // A console result keeps every loaded row. Only a paged table needs to pin the original.
+    }
 
     /** Called after staging, reverting, or undo/redo changed staged state. */
-    default void afterChange() {}
+    default void afterChange() {
+      // Only a paged grid has to keep originals in sync with undo and redo.
+    }
 
     /** Called when all pending edits are discarded or cleared. */
-    default void onCleared() {}
+    default void onCleared() {
+      // There are no pinned pages to release in an in-memory result.
+    }
 
     /**
      * Applies committed new values (keyed by base position) into the rows held for display.
@@ -194,7 +199,9 @@ final class ResultEdits {
     }
 
     /** Records a commit outcome where the host keeps a log (such as a console's Messages). */
-    default void onLogged(ConsoleTab.Level level, String statement, String text) {}
+    default void onLogged(ConsoleTab.Level level, String statement, String text) {
+      // Table tabs have no separate Messages pane.
+    }
 
     void say(State s, String text);
 
@@ -208,14 +215,6 @@ final class ResultEdits {
   Lane.Asked checking; // the in-flight Editable.of call on the write lane, or null
   GridChanges changes; // non-null once editable != null
   Lane.Asked writing; // the in-flight Changes.write call on the write lane, or null
-  // shortcut: the steps undo and redo may take, counted since the history was last forgotten, as
-  // GridChanges cannot drop its history alone (rethinkj/ui#529); a rebuilt one would renumber its
-  // new rows and lose the edits under deletion marks.
-  int undoable;
-  int redoable;
-  // shortcut: counts the changes of what is staged, which a selection's summary keys on, as
-  // GridChanges keeps its own revision to itself (rethinkj/ui#968); drop it once the kit shows it.
-  int revision;
   ConsoleTab.Problem writeProblem; // why the last commit did not succeed, or null
   boolean unknown; // whether a commit's outcome is not known, until one commits or all is dropped
   String committedHint; // shown after Committed until the next edit or refresh/run
@@ -349,7 +348,7 @@ final class ResultEdits {
 
   /** Whether this grid has staged changes or a modified open cell editor. */
   boolean hasPending(Target t) {
-    return pendingCount(t) > 0;
+    return changes != null && (!changes.isEmpty() || hasOpenEdit(t));
   }
 
   /** Number of pending row changes (counting a modified open cell editor as at least 1). */
@@ -358,7 +357,7 @@ final class ResultEdits {
       return 0;
     }
     int n = changes.count();
-    return n > 0 ? n : (hasOpenEdit(t) ? 1 : 0);
+    return n == 0 && hasOpenEdit(t) ? 1 : n;
   }
 
   boolean hasOpenEdit(Target t) {
@@ -384,7 +383,6 @@ final class ResultEdits {
     t.selection().cancelEdit();
     if (changes != null) {
       changes.clear();
-      forgetHistory();
     }
     t.onCleared();
     writeProblem = null;
@@ -484,7 +482,6 @@ final class ResultEdits {
 
   /** GridChanges keyed by row position in the grid, never by primary key. */
   static GridChanges gridChanges(State s, Target t) {
-    t.edits().forgetHistory();
     return new GridChanges(new GridChanges.Rows() {
       @Override
       public int count() {
@@ -510,29 +507,6 @@ final class ResultEdits {
     });
   }
 
-  /** Runs a change of the staged edits, counting it as a step of the history where it made one. */
-  private static void step(ResultEdits edits, Runnable change) {
-    var before = edits.changes.changes();
-    change.run();
-    if (!before.equals(edits.changes.changes())) { // a step always changes what is staged
-      edits.undoable++;
-      edits.redoable = 0;
-      edits.revision++;
-    }
-  }
-
-  /** Forgets the undo and redo steps, which stay in the kit but are no longer taken. */
-  void forgetHistory() {
-    undoable = 0;
-    redoable = 0;
-    revision++; // with every clear of what is staged, and after a commit changed the rows
-  }
-
-  /** Whether undo or redo may take a step. */
-  boolean hasHistory() {
-    return undoable > 0 || redoable > 0;
-  }
-
   /** Base row position for a grid row, or -1 if it is a staged new row or out of range. */
   static int position(GridChanges changes, int gridRow) {
     if (gridRow < 0) {
@@ -541,7 +515,6 @@ final class ResultEdits {
     if (changes == null) {
       return gridRow;
     }
-    // The key alone, which is the row where nothing is staged: isEmpty() counts every change.
     long key = changes.key(gridRow);
     return key < 0 ? -1 : (int) key;
   }
@@ -550,24 +523,6 @@ final class ResultEdits {
   static int gridRowCount(Target t) {
     var changes = t.edits().changes;
     return changes == null || changes.isEmpty() ? t.rowCount() : changes.rowCount();
-  }
-
-  // shortcut: GridChanges cannot tell an unset cell of a new row from an explicit NULL per cell;
-  // snapshot which columns each INSERT sets once per build (rethinkj/ui#530).
-  static Map<Long, Set<Integer>> insertedColumns(GridChanges changes) {
-    if (changes == null || changes.isEmpty()) {
-      return Map.of();
-    }
-    Map<Long, Set<Integer>> set = null;
-    for (var change : changes.changes()) {
-      if (change.kind() == GridChanges.Kind.INSERT) {
-        if (set == null) {
-          set = new HashMap<>();
-        }
-        set.put(change.key(), change.values().keySet());
-      }
-    }
-    return set == null ? Map.of() : set;
   }
 
   /**
@@ -738,9 +693,9 @@ final class ResultEdits {
     edits.pasteRefused = null;
     edits.writeProblem = null;
     if (!isNew) {
-      t.beforeStage(s, (int) key);
+      t.beforeStage((int) key);
     }
-    step(edits, () -> edits.changes.set(gridRow, col, stored));
+    edits.changes.set(gridRow, col, stored);
     t.afterChange();
     return null;
   }
@@ -837,10 +792,10 @@ final class ResultEdits {
       for (var cell : valid) {
         long key = edits.changes.key(cell.row());
         if (key >= 0) {
-          t.beforeStage(s, (int) key);
+          t.beforeStage((int) key);
         }
       }
-      step(edits, () -> edits.changes.set(valid));
+      edits.changes.set(valid);
       t.afterChange();
     }
   }
@@ -854,7 +809,7 @@ final class ResultEdits {
     edits.committedHint = null;
     edits.pasteRefused = null;
     edits.writeProblem = null;
-    step(edits, () -> edits.changes.insert(after));
+    edits.changes.insert(after);
     t.afterChange();
   }
 
@@ -862,7 +817,7 @@ final class ResultEdits {
    * Marks rows in {@code ranges} for deletion (or unmarks / removes new rows), refusing if any
    * range reaches an unloaded row or a row whose primary key cannot name it.
    */
-  static void deleteRows(State s, Target t, List<DataGrid.Range> ranges) {
+  static void deleteRows(Target t, List<DataGrid.Range> ranges) {
     var edits = t.edits();
     if (edits.editable == null || edits.writing != null || ranges.isEmpty()) {
       return;
@@ -894,12 +849,12 @@ final class ResultEdits {
       }
     }
     for (int pos : positions) {
-      t.beforeStage(s, pos);
+      t.beforeStage(pos);
     }
     edits.committedHint = null;
     edits.pasteRefused = null;
     edits.writeProblem = null;
-    step(edits, () -> edits.changes.delete(ranges));
+    edits.changes.delete(ranges);
     t.afterChange();
   }
 
@@ -1038,10 +993,10 @@ final class ResultEdits {
     }
     // Revert cell edits before removing new rows so grid row indices stay valid for both steps.
     if (!reverts.isEmpty()) {
-      step(edits, () -> edits.changes.set(reverts));
+      edits.changes.set(reverts);
     }
     if (!rowRanges.isEmpty()) {
-      step(edits, () -> edits.changes.delete(rowRanges));
+      edits.changes.delete(rowRanges);
     }
     if (!reverts.isEmpty() || !rowRanges.isEmpty()) {
       t.afterChange();
@@ -1188,7 +1143,6 @@ final class ResultEdits {
     var statements = core.statements(provider);
     if (statements.isEmpty()) {
       edits.changes.clear();
-      edits.forgetHistory();
       t.onCleared();
       return null;
     }
@@ -1317,7 +1271,6 @@ final class ResultEdits {
       case Changes.Outcome.Committed committed -> {
         t.applyCommitted(p.applied, p.structural);
         edits.changes.clear();
-        edits.forgetHistory();
         t.onCleared();
         edits.writeProblem = null;
         edits.unknown = false;
@@ -1602,17 +1555,6 @@ final class ResultEdits {
         : reason;
   }
 
-  /** Wires a grid column to staged values, editability, nullability, and warning icons. */
-  static DataGrid.Column editedColumn(
-      Target target,
-      DataGrid.Column col,
-      int at,
-      BooleanSupplier free,
-      boolean markKey,
-      Cells.Moments moments) {
-    return editedColumn(target, col, at, free, markKey, moments, Map.of());
-  }
-
   /**
    * Wires a grid column to staged values, editability, nullability, warning icons, and muted
    * {@code DEFAULT} placeholders on unset cells of staged new rows.
@@ -1623,9 +1565,7 @@ final class ResultEdits {
       int at,
       BooleanSupplier free,
       boolean markKey,
-      Cells.Moments moments,
-      Map<Long, Set<Integer>> inserted) {
-    Theme theme = Theme.CURRENT.get();
+      Cells.Moments moments) {
     var field = target.fields().get(at);
     var edits = target.edits();
     var changes = edits.changes;
@@ -1646,25 +1586,20 @@ final class ResultEdits {
     if (field.kind() == Kind.DATE_TIME_ZONED) {
       col = col.cellTooltip(row -> moments.other(asRead(target, row, at)));
     }
-    if (!inserted.isEmpty()) {
-      Theme.TextStyle style = col.mono() ? theme.type().mono() : theme.type().body();
-      col = col.view(row -> {
-        long key = changes.key(row);
-        if (key >= 0) {
-          return null;
-        }
-        if (inserted.get(key).contains(at)) {
-          return null;
-        }
-        return El.text("DEFAULT")
+    return changes.isEmpty() ? col : withDefaults(col, changes, at);
+  }
+
+  private static DataGrid.Column withDefaults(DataGrid.Column col, GridChanges changes, int at) {
+    Theme theme = Theme.CURRENT.get();
+    Theme.TextStyle style = col.mono() ? theme.type().mono() : theme.type().body();
+    return col.view(row -> changes.hasValue(row, at)
+        ? null
+        : El.text("DEFAULT")
             .font(style.font().get())
             .fontSize(style.size())
             .color(theme.text().muted())
             .ellipsis()
-            .minSize(0, 0);
-      });
-    }
-    return col;
+            .minSize(0, 0));
   }
 
   // The value the server gave of a cell that shows it unchanged; null for any other cell.
@@ -1688,34 +1623,11 @@ final class ResultEdits {
   static void configureGrid(
       State s, Target target, DataGrid.Options options, BooleanSupplier free, boolean rowEdits) {
     var changes = target.edits().changes;
-    boolean allowRows = rowEdits && free.getAsBoolean();
     options
         .changes(changes)
         .history(
-            () -> {
-              if (free.getAsBoolean()) {
-                var edits = target.edits();
-                if (edits.undoable > 0) {
-                  changes.undo();
-                  edits.undoable--;
-                  edits.redoable++;
-                  edits.revision++;
-                  target.afterChange();
-                }
-              }
-            },
-            () -> {
-              if (free.getAsBoolean()) {
-                var edits = target.edits();
-                if (edits.redoable > 0) {
-                  changes.redo();
-                  edits.redoable--;
-                  edits.undoable++;
-                  edits.revision++;
-                  target.afterChange();
-                }
-              }
-            })
+            historyStep(target, free, changes::canUndo, changes::undo),
+            historyStep(target, free, changes::canRedo, changes::redo))
         .onCommit((row, col, value) -> free.getAsBoolean()
             ? commitCell(s, target, row, col, value)
             : "Not now: wait until what runs is done")
@@ -1723,23 +1635,29 @@ final class ResultEdits {
           if (free.getAsBoolean()) {
             pasteCells(s, target, cells);
           }
-        })
-        .onInsertRow(
-            allowRows
-                ? after -> {
-                  if (free.getAsBoolean()) {
-                    insertRow(target, after);
-                  }
-                }
-                : null)
-        .onDeleteRows(
-            allowRows
-                ? ranges -> {
-                  if (free.getAsBoolean()) {
-                    deleteRows(s, target, ranges);
-                  }
-                }
-                : null);
+        });
+    if (rowEdits && free.getAsBoolean()) {
+      options.onInsertRow(after -> {
+        if (free.getAsBoolean()) {
+          insertRow(target, after);
+        }
+      });
+      options.onDeleteRows(ranges -> {
+        if (free.getAsBoolean()) {
+          deleteRows(target, ranges);
+        }
+      });
+    }
+  }
+
+  private static Runnable historyStep(
+      Target target, BooleanSupplier free, BooleanSupplier available, Runnable change) {
+    return () -> {
+      if (free.getAsBoolean() && available.getAsBoolean()) {
+        change.run();
+        target.afterChange();
+      }
+    };
   }
 
   /** Wording and action buttons for the Discard / Cancel commit question dialog. */

@@ -858,7 +858,7 @@ final class ResultsArea {
         List.of(),
         o.rows.size(),
         changes,
-        o.edits.revision,
+        changes == null ? 0 : changes.revision(),
         o.layout.key());
     if (editable != null && changes != null) {
       Predicate<Key> guard = k ->
