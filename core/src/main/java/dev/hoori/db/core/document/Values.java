@@ -87,7 +87,7 @@ public final class Values {
     for (var document : documents) {
       for (var entry : document.entries()) {
         types
-            .computeIfAbsent(entry.name(), x -> new LinkedHashSet<>())
+            .computeIfAbsent(entry.name(), _ -> new LinkedHashSet<>())
             .add(Bson.type(entry.value()));
       }
     }

@@ -303,7 +303,7 @@ public final class DocumentFinder {
   }
 
   private static void held(String path, Object value, Map<String, Set<Held>> fields) {
-    var held = fields.computeIfAbsent(path, p -> new LinkedHashSet<>());
+    var held = fields.computeIfAbsent(path, _ -> new LinkedHashSet<>());
     switch (value) {
       case String _ -> held.add(Held.TEXT);
       case Integer _, Long _, Double _, Bson.Decimal128 _ -> held.add(Held.NUMBER);
