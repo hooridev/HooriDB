@@ -1,6 +1,7 @@
 package dev.hoori.db.core.driver;
 
 import dev.hoori.db.core.connection.Provider;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -68,6 +69,33 @@ public record Driver(
   /** Whether HooriDB works with the version: it is not older than {@link #oldest}. */
   public boolean takes(String version) {
     return oldest == null || Maven.NEWEST_FIRST.compare(version, oldest) <= 0;
+  }
+
+  // The main artifact always comes first on the class path.
+  List<Part> artifacts() {
+    var all = new ArrayList<Part>();
+    all.add(new Part(artifact, false));
+    all.addAll(parts);
+    return all;
+  }
+
+  String base() {
+    return group.replace('.', '/') + "/" + artifact + "/";
+  }
+
+  String file(String version) {
+    return file(artifact, version);
+  }
+
+  String file(String name, String version) {
+    return group.replace('.', '/') + "/" + name + "/" + version + "/" + jarName(name, version);
+  }
+
+  static String jarName(String name, String version) {
+    if (!Maven.isVersion(version)) {
+      throw new IllegalArgumentException("Not a version: " + version);
+    }
+    return name + "-" + version + ".jar";
   }
 
   /** The driver of the provider. */
