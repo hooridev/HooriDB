@@ -1,5 +1,4 @@
 # Findings of SourceRules that the code held when the rules came; this list only shrinks.
-S1168 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.path
 S1192 core/src/main/java/dev/hoori/db/core/dialect/MySqlFamily.java "No schemas"
 S1192 core/src/main/java/dev/hoori/db/core/dialect/PostgreSql.java "postgresql"
 S1192 core/src/main/java/dev/hoori/db/core/mcp/McpProtocol.java "Argument '"
@@ -23,13 +22,6 @@ S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPass
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.masked
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.namesPassword
 S7467 core/src/main/java/dev/hoori/db/core/catalog/Catalog.java#Catalog.requireExists
-S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.dissolve
-S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.open
-S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.putEntry
-S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.remove
-S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.rename
-S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.rename
-S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.rename
 S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.Created.of
 S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.exists
 S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.exists

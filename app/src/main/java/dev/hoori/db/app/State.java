@@ -314,8 +314,7 @@ final class State {
     if (node instanceof Node.Folder(var id)) {
       return id;
     }
-    var path = node == null ? null : workspace.path(node.id());
-    return path == null || path.isEmpty() ? null : path.getLast().id();
+    return node == null ? null : workspace.parentId(node.id());
   }
 
   private static final Workspace.Folder NEW_FOLDER =
@@ -353,11 +352,23 @@ final class State {
 
   /** A new query of the name and language, last in the folder of the id or at the top; selected. */
   void createQuery(UUID in, String name, Workspace.Language language) {
+    addQuery(in, name, "", language);
+  }
+
+  private void addQuery(UUID folder, String name, String text, Workspace.Language language) {
     dialogs.queryDialog = null;
-    var query = new Workspace.Query(UUID.randomUUID(), name, "", language);
+    addEntry(folder, new Workspace.Query(UUID.randomUUID(), name, text, language));
+  }
+
+  // The selected folder may have gone away while the user was choosing a name.
+  private void addEntry(UUID in, Workspace.Entry entry) {
     var at = folder(in) == null ? null : in;
-    change(revealing(workspace.into(at, query), query.id()));
-    selected = new Node.Query(query.id());
+    if (entry instanceof Workspace.Folder && !workspace.fits(at, entry)) {
+      tell("The folder was not made: folders nest at most " + Workspace.DEPTH + " deep.");
+      return;
+    }
+    change(workspace.into(at, entry).reveal(entry.id()));
+    selected = Node.of(entry);
     persist();
   }
 
@@ -366,8 +377,7 @@ final class State {
     if (!canChange() || text.isBlank()) {
       return;
     }
-    var path = console.id == null ? null : workspace.path(console.id);
-    UUID in = path == null || path.isEmpty() ? null : path.getLast().id();
+    var in = workspace.parentId(console.id);
     var language = console.language(this).workspace();
     dialogs.queryDialog = QueryDialog.save(in, text, language);
     var window = app == null ? null : app.windows().of(app);
@@ -378,12 +388,7 @@ final class State {
 
   /** Creates a workspace query from a console's text. */
   void createSavedQuery(UUID in, String name, String text, Workspace.Language language) {
-    dialogs.queryDialog = null;
-    var query = new Workspace.Query(UUID.randomUUID(), name, text, language);
-    var at = folder(in) == null ? null : in;
-    change(revealing(workspace.into(at, query), query.id()));
-    selected = new Node.Query(query.id());
-    persist();
+    addQuery(in, name, text, language);
     tell("Saved the query " + name + " to the workspace");
   }
 
@@ -532,12 +537,7 @@ final class State {
 
   /** Creates a workspace ER diagram in its connection's folder, selects it and persists. */
   Workspace.Diagram createSavedDiagram(Workspace.Diagram diagram) {
-    var path = workspace.path(diagram.connection());
-    UUID in = path == null || path.isEmpty() ? null : path.getLast().id();
-    var at = folder(in) == null ? null : in;
-    change(revealing(workspace.into(at, diagram), diagram.id()));
-    selected = new Node.Diagram(diagram.id());
-    persist();
+    addEntry(workspace.parentId(diagram.connection()), diagram);
     tell("Saved the ER diagram " + diagram.name() + " to the workspace");
     return diagram;
   }
@@ -649,15 +649,7 @@ final class State {
   /** A new folder of the name, open and last in the folder of the id or at the top; selected. */
   void createFolder(UUID in, String name) {
     dialogs.folderDialog = null;
-    var folder = new Workspace.Folder(UUID.randomUUID(), name, true, List.of());
-    var at = folder(in) == null ? null : in; // gone meanwhile: at the top
-    if (!workspace.fits(at, folder)) {
-      tell("The folder was not made: folders nest at most " + Workspace.DEPTH + " deep.");
-      return;
-    }
-    change(revealing(workspace.into(at, folder), folder.id()));
-    selected = new Node.Folder(folder.id());
-    persist();
+    addEntry(in, new Workspace.Folder(UUID.randomUUID(), name, true, List.of()));
   }
 
   void askRenameFolder(UUID id) {
@@ -686,7 +678,7 @@ final class State {
 
   /**
    * Whether the node can go to the place at the target, or last at the top where the target is
-   * null: folders and connections alone, as {@link Workspace#canMove} allows.
+   * null. Only workspace entries participate in a move.
    */
   boolean canMove(Node node, Node target, Workspace.Place place) {
     return entry(node)
@@ -710,19 +702,9 @@ final class State {
       return;
     }
     var moved = workspace.move(node.id(), target == null ? null : target.id(), place);
-    change(revealing(moved, node.id()));
+    change(moved.reveal(node.id()));
     selected = node;
     persist();
-  }
-
-  // The workspace with the folders on the way to the entry of the id open, so that its row shows.
-  private static Workspace revealing(Workspace workspace, UUID id) {
-    for (var folder : workspace.path(id)) {
-      if (!folder.open()) {
-        workspace = workspace.open(folder.id(), true);
-      }
-    }
-    return workspace;
   }
 
   /** Delete…: an empty folder goes at once, else the dialog asks what becomes of what it holds. */
@@ -813,7 +795,7 @@ final class State {
     }
     if (old == null
         && workspace.fits(dialogs.placing, profile)) { // a folder gone meanwhile: the top
-      change(revealing(workspace.into(dialogs.placing, profile), profile.id()));
+      change(workspace.into(dialogs.placing, profile).reveal(profile.id()));
     } else {
       change(workspace.put(profile));
     }

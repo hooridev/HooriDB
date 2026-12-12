@@ -8,8 +8,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.stream.Stream;
 
 /**
@@ -64,17 +64,17 @@ public record Workspace(List<Workspace.Entry> entries) {
 
     /** The connections it holds, its folders' too, from the top down. */
     public List<ConnectionProfile> connections() {
-      return Workspace.connections(entries);
+      return ofType(entries, ConnectionProfile.class);
     }
 
     /** The queries it holds, its folders' too, from the top down. */
     public List<Query> queries() {
-      return Workspace.queries(entries);
+      return ofType(entries, Query.class);
     }
 
     /** The ER diagrams it holds, its folders' too, from the top down. */
     public List<Diagram> diagrams() {
-      return Workspace.diagrams(entries);
+      return ofType(entries, Diagram.class);
     }
   }
 
@@ -186,35 +186,17 @@ public record Workspace(List<Workspace.Entry> entries) {
 
   /** The connections from the top of the tree down: a folder's after the entries before it. */
   public List<ConnectionProfile> connections() {
-    return connections(entries);
-  }
-
-  private static List<ConnectionProfile> connections(List<Entry> entries) {
-    return all(entries)
-        .filter(ConnectionProfile.class::isInstance)
-        .map(ConnectionProfile.class::cast)
-        .toList();
+    return ofType(entries, ConnectionProfile.class);
   }
 
   /** The queries from the top of the tree down: a folder's after the entries before it. */
   public List<Query> queries() {
-    return queries(entries);
-  }
-
-  private static List<Query> queries(List<Entry> entries) {
-    return all(entries).filter(Query.class::isInstance).map(Query.class::cast).toList();
+    return ofType(entries, Query.class);
   }
 
   /** The ER diagrams from the top of the tree down: a folder's after the entries before it. */
   public List<Diagram> diagrams() {
-    return diagrams(entries);
-  }
-
-  private static List<Diagram> diagrams(List<Entry> entries) {
-    return all(entries)
-        .filter(Diagram.class::isInstance)
-        .map(Diagram.class::cast)
-        .toList();
+    return ofType(entries, Diagram.class);
   }
 
   /** The workspace with the entry in place of the one of its id, or else last at the top. */
@@ -233,12 +215,14 @@ public record Workspace(List<Workspace.Entry> entries) {
   }
 
   private Workspace putEntry(Entry entry) {
-    if (!contains(entry.id())) {
-      var list = new ArrayList<>(entries);
-      list.add(entry);
-      return new Workspace(list);
-    }
-    return replace(entry.id(), old -> List.of(entry));
+    var found = locate(entry.id());
+    return found.isPresent() ? replace(found.get(), List.of(entry)) : append(entry);
+  }
+
+  private Workspace append(Entry entry) {
+    var list = new ArrayList<>(entries);
+    list.add(entry);
+    return new Workspace(list);
   }
 
   /**
@@ -247,15 +231,13 @@ public record Workspace(List<Workspace.Entry> entries) {
    * @throws IllegalArgumentException if no entry has the id
    */
   public Workspace after(UUID id, Entry entry) {
-    if (!contains(id)) {
-      throw new IllegalArgumentException("No entry has the id " + id);
-    }
-    return replace(id, old -> List.of(old, entry));
+    var at = require(id);
+    return replace(at, List.of(at.entry(), entry));
   }
 
-  /** The workspace without the entry of the id, and without what it holds where it is a folder. */
+  /** Removes the entry and, for a folder, its contents. */
   public Workspace remove(UUID id) {
-    return replace(id, old -> List.of());
+    return locate(id).map(at -> replace(at, List.of())).orElse(this);
   }
 
   /** The folder of the id, or null where no folder has it. */
@@ -278,7 +260,25 @@ public record Workspace(List<Workspace.Entry> entries) {
    * where no entry has the id.
    */
   public List<Folder> path(UUID id) {
-    return path(entries, id, new ArrayList<>());
+    return locate(id).map(Location::parents).orElse(null);
+  }
+
+  /** The containing folder, or null at the top level and for missing entries. */
+  public UUID parentId(UUID id) {
+    return locate(id)
+        .map(Location::parents)
+        .filter(path -> !path.isEmpty())
+        .map(path -> path.getLast().id())
+        .orElse(null);
+  }
+
+  /** Opens all ancestors in one edit so the entry is visible in the tree. */
+  public Workspace reveal(UUID id) {
+    var at = require(id);
+    if (at.parents().stream().allMatch(Folder::open)) {
+      return this;
+    }
+    return rebuild(at, List.of(at.entry()), true);
   }
 
   /**
@@ -289,8 +289,7 @@ public record Workspace(List<Workspace.Entry> entries) {
     if (folder == null) {
       return height(entry) <= DEPTH;
     }
-    var path = path(folder);
-    return path != null && folder(folder) != null && path.size() + 1 + height(entry) <= DEPTH;
+    return locate(folder).filter(at -> at.accepts(entry, Place.INTO)).isPresent();
   }
 
   /**
@@ -301,20 +300,16 @@ public record Workspace(List<Workspace.Entry> entries) {
    *     {@link #DEPTH}
    */
   public Workspace into(UUID folder, Entry entry) {
-    if (!fits(folder, entry)) {
-      throw new IllegalArgumentException("The entry does not fit into " + folder);
+    if (folder == null && height(entry) <= DEPTH) {
+      return append(entry);
     }
-    if (folder == null) {
-      var list = new ArrayList<>(entries);
-      list.add(entry);
-      return new Workspace(list);
-    }
-    return replace(folder, old -> {
-      var f = (Folder) old;
-      var list = new ArrayList<>(f.entries());
-      list.add(entry);
-      return List.of(new Folder(f.id(), f.name(), f.open(), list));
-    });
+    var at = locate(folder)
+        .filter(found -> found.accepts(entry, Place.INTO))
+        .orElseThrow(() -> new IllegalArgumentException("The entry does not fit into " + folder));
+    var parent = (Folder) at.entry();
+    var children = new ArrayList<>(parent.entries());
+    children.add(entry);
+    return replace(at, List.of(new Folder(parent.id(), parent.name(), parent.open(), children)));
   }
 
   /**
@@ -323,27 +318,20 @@ public record Workspace(List<Workspace.Entry> entries) {
    * without folders nesting deeper than {@link #DEPTH}.
    */
   public boolean canMove(UUID id, UUID target, Place place) {
-    var entry = entry(id);
-    if (entry == null || id.equals(target) || target == null && place != Place.INTO) {
+    return locate(id).filter(at -> canMove(at.entry(), target, place)).isPresent();
+  }
+
+  private boolean canMove(Entry entry, UUID target, Place place) {
+    if (target == null) {
+      return place == Place.INTO && fits(null, entry);
+    }
+    if (entry.id().equals(target)) {
       return false;
     }
-    UUID into = target;
-    if (place != Place.INTO) {
-      var path = path(target);
-      if (path == null) {
-        return false;
-      }
-      into = path.isEmpty() ? null : path.getLast().id();
-    }
-    if (into != null) {
-      var above = path(into);
-      if (above == null
-          || into.equals(id)
-          || above.stream().anyMatch(f -> f.id().equals(id))) {
-        return false;
-      }
-    }
-    return fits(into, entry);
+    return locate(target)
+        .filter(at -> at.parents().stream().noneMatch(parent -> parent.id().equals(entry.id())))
+        .filter(at -> at.accepts(entry, place))
+        .isPresent();
   }
 
   /**
@@ -353,13 +341,16 @@ public record Workspace(List<Workspace.Entry> entries) {
    * @throws IllegalArgumentException if it cannot move there
    */
   public Workspace move(UUID id, UUID target, Place place) {
-    if (!canMove(id, target, place)) {
-      throw new IllegalArgumentException("The entry " + id + " cannot move there");
-    }
-    var entry = entry(id);
-    var without = remove(id);
+    var from = locate(id)
+        .filter(at -> canMove(at.entry(), target, place))
+        .orElseThrow(() -> new IllegalArgumentException("The entry " + id + " cannot move there"));
+    var entry = from.entry();
+    var without = replace(from, List.of());
     return switch (place) {
-      case BEFORE -> without.replace(target, old -> List.of(entry, old));
+      case BEFORE -> {
+        var before = without.require(target);
+        yield without.replace(before, List.of(entry, before.entry()));
+      }
       case AFTER -> without.after(target, entry);
       case INTO -> without.into(target, entry);
     };
@@ -371,68 +362,71 @@ public record Workspace(List<Workspace.Entry> entries) {
    * @throws IllegalArgumentException if no folder has the id
    */
   public Workspace open(UUID id, boolean open) {
-    var f = existing(id);
-    return replace(id, old -> List.of(new Folder(id, f.name(), open, f.entries())));
+    var at = requireFolder(id);
+    var folder = (Folder) at.entry();
+    return replace(at, List.of(new Folder(id, folder.name(), open, folder.entries())));
   }
 
-  /**
-   * The workspace with the folder, query or diagram of the id named anew.
-   *
-   * @throws IllegalArgumentException if no folder, query or diagram has the id
-   */
+  /** Renames a folder, query or diagram without moving it. */
   public Workspace rename(UUID id, String name) {
-    return switch (entry(id)) {
-      case Folder f -> replace(id, old -> List.of(new Folder(id, name, f.open(), f.entries())));
-      case Query q -> replace(id, old -> List.of(q.withName(name)));
-      case Diagram d -> replace(id, old -> List.of(d.withName(name)));
-      case null, default ->
+    var at = require(id);
+    Entry renamed = switch (at.entry()) {
+      case Folder f -> new Folder(id, name, f.open(), f.entries());
+      case Query q -> q.withName(name);
+      case Diagram d -> d.withName(name);
+      case ConnectionProfile _ ->
         throw new IllegalArgumentException("No folder, query or diagram has the id " + id);
     };
+    return replace(at, List.of(renamed));
   }
 
-  /**
-   * The workspace without the folder of the id, and what it held in its place, one level up.
-   *
-   * @throws IllegalArgumentException if no folder has the id
-   */
+  /** Replaces a folder with its children in their current order. */
   public Workspace dissolve(UUID id) {
-    var f = existing(id);
-    return replace(id, old -> f.entries());
+    var at = requireFolder(id);
+    return replace(at, ((Folder) at.entry()).entries());
   }
 
-  private Folder existing(UUID id) {
-    var folder = folder(id);
-    if (folder == null) {
-      throw new IllegalArgumentException("No folder has the id " + id);
-    }
-    return folder;
+  private Location require(UUID id) {
+    return locate(id).orElseThrow(() -> new IllegalArgumentException("No entry has the id " + id));
   }
 
-  private boolean contains(UUID id) {
-    return entry(id) != null;
+  private Location requireFolder(UUID id) {
+    return locate(id)
+        .filter(at -> at.entry() instanceof Folder)
+        .orElseThrow(() -> new IllegalArgumentException("No folder has the id " + id));
   }
 
   private Entry entry(UUID id) {
-    return all(entries).filter(e -> e.id().equals(id)).findFirst().orElse(null);
+    return locate(id).map(Location::entry).orElse(null);
   }
 
-  // The folders above the entry of the id, after those above the entries; null where none has it,
-  // as an empty list is the path of an entry at the top.
-  private static List<Folder> path(List<Entry> entries, UUID id, List<Folder> above) {
+  private record Location(Entry entry, List<Folder> parents) {
+    boolean accepts(Entry child, Place place) {
+      boolean into = place == Place.INTO;
+      return (!into || entry instanceof Folder)
+          && parents.size() + (into ? 1 : 0) + height(child) <= DEPTH;
+    }
+  }
+
+  private Optional<Location> locate(UUID id) {
+    return id == null ? Optional.empty() : locate(entries, id, new ArrayList<>());
+  }
+
+  private static Optional<Location> locate(List<Entry> entries, UUID id, List<Folder> parents) {
     for (var entry : entries) {
       if (entry.id().equals(id)) {
-        return List.copyOf(above);
+        return Optional.of(new Location(entry, List.copyOf(parents)));
       }
-      if (entry instanceof Folder f) {
-        above.add(f);
-        var found = path(f.entries(), id, above);
-        if (found != null) {
+      if (entry instanceof Folder folder) {
+        parents.add(folder);
+        var found = locate(folder.entries(), id, parents);
+        if (found.isPresent()) {
           return found;
         }
-        above.removeLast();
+        parents.removeLast();
       }
     }
-    return null;
+    return Optional.empty();
   }
 
   // How many folders deep the entry reaches: none for a connection, one for an empty folder.
@@ -450,23 +444,31 @@ public record Workspace(List<Workspace.Entry> entries) {
             : Stream.of(e));
   }
 
-  // The entry of the id in its place, at any depth, replaced by what the function makes of it.
-  private Workspace replace(UUID id, Function<Entry, List<Entry>> with) {
-    return new Workspace(replace(entries, id, with));
+  private static <T extends Entry> List<T> ofType(List<Entry> entries, Class<T> type) {
+    return all(entries).filter(type::isInstance).map(type::cast).toList();
   }
 
-  private static List<Entry> replace(
-      List<Entry> entries, UUID id, Function<Entry, List<Entry>> with) {
-    var list = new ArrayList<Entry>();
-    for (var entry : entries) {
-      if (entry.id().equals(id)) {
-        list.addAll(with.apply(entry));
-      } else if (entry instanceof Folder(var folder, var name, var open, var inner)) {
-        list.add(new Folder(folder, name, open, replace(inner, id, with)));
-      } else {
-        list.add(entry);
-      }
+  private Workspace replace(Location at, List<Entry> replacement) {
+    return rebuild(at, replacement, false);
+  }
+
+  // Rebuild only the path to the root. Siblings outside this path keep their existing subtrees.
+  private Workspace rebuild(Location at, List<Entry> replacement, boolean reveal) {
+    Entry original = at.entry();
+    for (var folder : at.parents().reversed()) {
+      var children = splice(folder.entries(), original, replacement);
+      replacement =
+          List.of(new Folder(folder.id(), folder.name(), reveal || folder.open(), children));
+      original = folder;
     }
-    return list;
+    return new Workspace(splice(entries, original, replacement));
+  }
+
+  private static List<Entry> splice(List<Entry> entries, Entry original, List<Entry> replacement) {
+    int index = entries.indexOf(original);
+    var result = new ArrayList<>(entries);
+    result.remove(index);
+    result.addAll(index, replacement);
+    return result;
   }
 }
