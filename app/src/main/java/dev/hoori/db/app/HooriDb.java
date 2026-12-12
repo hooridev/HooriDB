@@ -6,6 +6,7 @@ import com.rethinkj.ui.El;
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.diagram.er.ErStyle;
 import com.rethinkj.ui.kit.AppIcon;
+import com.rethinkj.ui.kit.AppShell;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.render.GpuPresenter;
@@ -119,7 +120,9 @@ public final class HooriDb {
   }
 
   static App<State> provide(App<State> app) {
-    return app.provide(Theme.CURRENT, s -> s.theme).provide(ErStyle.CURRENT, _ -> DiagramTab.STYLE);
+    return app.provide(Theme.CURRENT, s -> s.theme)
+        .provide(AppShell.ORBIT_BEHIND_TABS, s -> s.settings.orbitBehindTabs())
+        .provide(ErStyle.CURRENT, _ -> DiagramTab.STYLE);
   }
 
   static App<State> create(Path folder, Services services, String version) {

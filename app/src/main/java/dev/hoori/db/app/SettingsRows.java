@@ -271,6 +271,13 @@ final class SettingsRows {
         (s, decoration) -> s.withDecoration(Settings.Decoration.valueOf(decoration.name())),
         ctx -> previews(ctx, ThemeChooser.decorationChooser(ctx.value(), ctx.write())));
     layout.add(
+        "Orbit behind tabs",
+        "Let the Orbit pattern show through inactive tabs in the title bar",
+        List.of("window", "decoration", "background", "ribbons", "transparent"),
+        Settings::orbitBehindTabs,
+        Settings::withOrbitBehindTabs,
+        SettingsRows::toggleRow);
+    layout.add(
         "Row density",
         "Space between the rows of trees and grids",
         List.of("density", "spacing", "compact", "comfortable", "rows", "height"),

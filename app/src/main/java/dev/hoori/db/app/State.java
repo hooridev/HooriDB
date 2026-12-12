@@ -79,6 +79,8 @@ final class State {
   // The tabs of every window: the first window's, and those torn off into windows of their own.
   final TabGroups<Tab> tabs = new TabGroups<Tab>(List.of(), this::openWindow)
       .hideEmptyBar(true)
+      .hueIndicator(true)
+      .tintTitleTabs(true)
       .splits(true)
       .compactMenus(true)
       .onAdd(this::addConsole)
