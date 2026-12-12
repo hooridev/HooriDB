@@ -1,32 +1,41 @@
 package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
+import static com.rethinkj.ui.El.el;
 import static com.rethinkj.ui.El.row;
+import static com.rethinkj.ui.kit.Button.Variant.GHOST;
 import static com.rethinkj.ui.kit.Button.Variant.PRIMARY;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
 import static com.rethinkj.ui.kit.Checkbox.checkbox;
+import static com.rethinkj.ui.kit.Icon.icon;
 import static com.rethinkj.ui.kit.Label.label;
 
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.FileDialog;
+import com.rethinkj.ui.Style;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Dialog;
+import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.Form;
 import com.rethinkj.ui.kit.Group;
+import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Radio;
 import com.rethinkj.ui.kit.Select;
+import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.kit.ValueField;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Table;
+import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.data.Inserts;
 import dev.hoori.db.core.file.Encoding;
 import dev.hoori.db.core.file.FileProblem;
@@ -34,14 +43,12 @@ import dev.hoori.db.core.file.Format;
 import dev.hoori.db.core.file.Import;
 import dev.hoori.db.core.file.LineEnd;
 import dev.hoori.db.core.query.QueryException;
+import dev.hoori.db.core.types.TypesDialect;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
@@ -62,6 +69,7 @@ final class ImportDialog {
   final UUID id;
   final Table table;
   final boolean readOnly;
+  final TypesDialect types;
   private Lane lane;
   private char[] password;
 
@@ -70,7 +78,7 @@ final class ImportDialog {
 
   Path file;
   final DataExportDialog.Options options = new DataExportDialog.Options();
-  Import.Preview preview; // of the file as the options read it, null while none
+  private ImportPreview preview; // of the file as the options read it, null while none
   String unreadable; // why the preview could not be read
   private int previews; // each preview's number, so that an earlier one is dropped
   private int previewed; // the number of the preview shown, or of the one that failed
@@ -79,6 +87,8 @@ final class ImportDialog {
   Inserts.Options writing = Inserts.Options.DEFAULT;
   final ValueField.Draft batchDraft = new ValueField.Draft();
   boolean advancedOpen;
+  private boolean optionsOpen;
+  boolean showFile;
 
   private Lane.Stoppable running;
   Inserts.Count count = Inserts.Count.NONE;
@@ -88,14 +98,13 @@ final class ImportDialog {
   final Menu.State delimiterMenu = new Menu.State();
   final Menu.State quoteMenu = new Menu.State();
   final Menu.State encodingMenu = new Menu.State();
-  private final Map<Integer, Menu.State> mappingMenus = new HashMap<>();
-  final DataGrid.Selection previewSelection = new DataGrid.Selection(DataGrid.Mode.CELLS);
   final DataGrid.Selection failedSelection = new DataGrid.Selection(DataGrid.Mode.ROWS);
 
-  private ImportDialog(UUID id, Table table, boolean readOnly) {
+  private ImportDialog(UUID id, Table table, ConnectionProfile profile) {
     this.id = id;
     this.table = table;
-    this.readOnly = readOnly;
+    readOnly = profile != null && profile.readOnly();
+    types = profile == null ? null : profile.provider().dialect().types();
     options.lineEnd = LineEnd.CRLF;
   }
 
@@ -104,8 +113,7 @@ final class ImportDialog {
    * session and reads the table's columns at once.
    */
   static ImportDialog open(State s, UUID id, Table table) {
-    var profile = s.profile(id);
-    var dialog = new ImportDialog(id, table, profile != null && profile.readOnly());
+    var dialog = new ImportDialog(id, table, s.profile(id));
     dialog.options.apply(s.settings.delimited());
     dialog.writing = dialog.writing.withBatch(s.settings.batchSize());
     if (dialog.readOnly) {
@@ -188,7 +196,7 @@ final class ImportDialog {
 
   /**
    * Reads the first rows of the file as the options read them now, off the app's thread; the
-   * preview shown, and the mapping made for it, stay until it comes, but Import waits for it.
+   * mapping is kept if the columns stay the same. Import waits for the current preview.
    */
   void readPreview(State s) {
     var format = format();
@@ -215,10 +223,13 @@ final class ImportDialog {
       return;
     }
     previewed = number;
-    var before = preview == null ? null : preview.names();
-    preview = read;
+    // A real header can have the same names as the labels generated for a headerless file.
+    boolean remap = preview == null
+        || preview.header != options.header
+        || !read.names().equals(preview.file.names());
+    preview = new ImportPreview(read, options.header);
     unreadable = null;
-    if (!read.names().equals(before)) {
+    if (remap) {
       map();
     }
   }
@@ -245,7 +256,7 @@ final class ImportDialog {
   // Each column of the table takes the file's column of its name where the file names them, else
   // the one at its position: of its very name first, and of its name in another case only where
   // that is the one such column of the file, and the one column of the table it names.
-  private void map() {
+  void map() {
     if (columns == null) {
       return;
     }
@@ -253,8 +264,8 @@ final class ImportDialog {
     if (preview == null) {
       return;
     }
-    var names = preview.names().stream().map(String::strip).toList();
-    if (!options.header) {
+    var names = preview.file.names().stream().map(String::strip).toList();
+    if (!preview.header) {
       for (int i = 0; i < Math.min(columns.size(), names.size()); i++) {
         mapping[i] = i;
       }
@@ -294,6 +305,10 @@ final class ImportDialog {
     return running != null;
   }
 
+  int mapped() {
+    return (int) Arrays.stream(mapping).filter(f -> f != NONE).count();
+  }
+
   /** Why Import cannot start, or null where it can. */
   String missing() {
     if (readOnly || lane == null || columns == null) {
@@ -308,7 +323,7 @@ final class ImportDialog {
     if (preview == null) {
       return unreadable == null ? "" : unreadable;
     }
-    if (Arrays.stream(mapping).allMatch(f -> f == NONE)) {
+    if (mapped() == 0) {
       return "Give a column of the table a column of the file.";
     }
     return null;
@@ -420,10 +435,27 @@ final class ImportDialog {
 
   // The view
 
+  private static El line() {
+    return row().align(Style.Align.CENTER).gap(8);
+  }
+
+  private static El note(String text) {
+    return label(Label.Variant.MUTED, text).fontSize(13);
+  }
+
+  private static El shortName(El text, String value) {
+    return Tooltip.whenShortened(text.ellipsis().minSize(0, 0), value);
+  }
+
   El view(State s) {
     Theme t = Theme.CURRENT.get();
     float unit = t.size().control();
-    var content = col().w(36 * unit).gap(t.space().m());
+    var window = s.app.windows().of(s.app);
+    float sides = 4 * t.space().xl() + 2 * t.size().stroke();
+    float width = window == null ? 856 : Math.min(856, window.width() - sides);
+    // Leave room for the title, file, toolbar and actions. Two mapping rows fit at 640 × 400.
+    float room = window == null ? 372 : Math.max(137, window.height() - sides - 197);
+    var content = col().w(width).gap(15);
     Runnable close = () -> close(s);
     if (readOnly) {
       return readOnlyView(content, close);
@@ -436,97 +468,229 @@ final class ImportDialog {
     if (busy || report != null || cancelled) {
       content.child(progress(s, unit));
     }
-    // One width of labels, so that the forms line up.
-    var reading = readingFields(s, fileField(s, busy), busy);
-    var mapped = columns != null && preview != null ? mappingFields(busy) : new Form.Entry[0];
-    var written = columns != null && preview != null ? writingFields(busy) : new Form.Entry[0];
-    var all = new ArrayList<Form.Entry>(List.of(reading));
-    all.addAll(List.of(mapped));
-    all.addAll(List.of(written));
-    float labels = Form.labelWidth(all.toArray(Form.Entry[]::new));
-    content.child(Form.form(Form.Labels.BESIDE, labels, reading));
-    content.child(previewView(unit));
-    if (mapped.length > 0) {
-      content.child(label("Columns of " + table.name()));
-      content.child(Form.form(Form.Labels.BESIDE, labels, mapped));
-      content.child(Form.form(Form.Labels.BESIDE, labels, written));
-      content.child(advancedWriting(busy));
+    content.child(optionsOpen ? settings(s, busy) : source(s, busy));
+    content.child(readingStatus());
+    if (!optionsOpen && preview != null && columns != null && !previewing()) {
+      content.child(Divider.divider()).child(preview.view(this, width, room));
     }
-    var missing = missing();
-    El start = button(PRIMARY, "Import", missing == null && !busy ? () -> start(s) : null)
+    return dialog(s, content, width, busy, close);
+  }
+
+  private El readingStatus() {
+    if (unreadable != null) {
+      return Callout.callout(Callout.Kind.DANGER, "Cannot read the file", unreadable)
+          .key("unreadable");
+    }
+    if (previewing() || (columns == null && problem == null)) {
+      return line()
+          .role("status")
+          .children(
+              Progress.spinner(),
+              note(previewing() ? "Reading the file…" : "Reading the table columns…"));
+    }
+    if (!optionsOpen && preview != null && mapping.length > 0 && mapped() == 0) {
+      return note("Choose a file column for at least one table column.");
+    }
+    return null;
+  }
+
+  private El dialog(State s, El content, float width, boolean busy, Runnable close) {
+    El start = button(
+            PRIMARY,
+            Symbol.ARROW_IMPORT,
+            "Import",
+            missing() == null && !busy ? () -> start(s) : null)
         .key("import");
-    El end = endButton(busy, close);
-    // Escape while it runs cancels it, as the button does: the dialog stays to say what it came to.
+    var dialog = Dialog.options()
+        .leading(icon(Symbol.ARROW_IMPORT, Icon.Variant.ACCENT, 22))
+        .trailing(destination(s, width));
+    if (optionsOpen && preview != null) {
+      dialog.start(line()
+          .children(
+              icon(Symbol.COLUMN_SINGLE, Icon.Variant.MUTED, 16),
+              note(mapped() + " of " + mapping.length + " mapped")));
+    } else {
+      dialog.start(summary(width));
+    }
+    // Editing options or navigating the preview must not start a write with Enter.
     return Dialog.dialog(
-            "Import into " + table.name(),
+            "Import data",
             content,
-            List.of(end, start),
+            List.of(endButton(busy, close), start),
             busy ? this::cancel : close,
-            Dialog.options().defaultButton(start))
+            dialog)
+        .label("Import into " + table.name())
         .key("import-dialog");
   }
 
-  private Form.Entry[] readingFields(State s, Form.Field file, boolean busy) {
+  private El destination(State s, float width) {
+    var profile = s.profile(id);
+    var trail = line().gap(6).w(width - 170).justify(Style.Content.END);
+    if (profile != null) {
+      var name = State.name(profile);
+      trail
+          .child(icon(Logos.plain(profile.provider()), Icon.Variant.MUTED, 18))
+          .child(shortName(note(name), name))
+          .child(chevron());
+    }
+    var container = table.container();
+    if (!container.equals(container.database())) {
+      String db = container.database().name();
+      trail.child(shortName(note(db), db)).child(chevron());
+    }
+    return trail
+        .child(shortName(note(container.name()), container.name()))
+        .child(chevron())
+        .child(shortName(label(Label.Variant.STRONG, table.name()), table.name()));
+  }
+
+  private static El chevron() {
+    return icon(Symbol.CHEVRON_RIGHT, Icon.Variant.MUTED, 16);
+  }
+
+  private El summary(float width) {
+    String before = writing.empty() ? "Empty table first" : "Keep existing rows";
+    String commit =
+        writing.commit() == Inserts.Commit.ONCE ? "One transaction" : "Commit each batch";
+    String errors =
+        writing.onError() == Inserts.OnError.STOP ? "Stop on error" : "Skip failed rows";
+    String detail = String.join("  ·  ", before, commit, errors);
+    return line()
+        .w(width - 210)
+        .child(
+            icon(Symbol.DATABASE, writing.empty() ? Icon.Variant.WARNING : Icon.Variant.MUTED, 16))
+        .child(shortName(note(detail), detail));
+  }
+
+  private El source(State s, boolean busy) {
+    var t = Theme.CURRENT.get();
+    var info = col().gap(3).grow(1).minSize(0, 0);
+    if (file == null) {
+      info.children(
+          label(Label.Variant.STRONG, "Choose a file to import"),
+          note("CSV, TSV or delimited text"));
+    } else {
+      var name = label(Label.Variant.STRONG, file.getFileName().toString())
+          .key("file")
+          .ellipsis()
+          .minSize(0, 0);
+      var kind = options.delimiter == DataExportDialog.Options.Delimiter.TAB ? "TSV" : "CSV";
+      String detail = String.join(
+          "  ·  ",
+          kind,
+          options.delimiter.label,
+          options.encoding.label(),
+          options.header ? "Header row" : "No header");
+      info.children(Tooltip.tooltip(name, file.toString()), shortName(note(detail), detail));
+    }
+    return line()
+        .gap(12)
+        .child(el().size(38, 38)
+            .center()
+            .radius(10)
+            .fill(t.surface().band())
+            .child(icon(Symbol.DOCUMENT_TABLE, Icon.Variant.ACCENT, 22)))
+        .child(info)
+        .child(button(
+                SECONDARY,
+                Symbol.FOLDER_OPEN,
+                file == null ? "Choose file…" : "Change file…",
+                busy ? null : () -> chooseFile(s))
+            .key("choose-file"))
+        .child(button(SECONDARY, Symbol.SETTINGS, "Options", busy ? null : () -> optionsOpen = true)
+            .key("import-options"));
+  }
+
+  private El settings(State s, boolean busy) {
+    var header = line().child(label(Label.Variant.STRONG, "Import options"));
+    if (file != null) {
+      var name = file.getFileName().toString();
+      header.child(shortName(note(name), name));
+    }
+    header
+        .child(el().grow(1))
+        .child(button(
+                GHOST,
+                Symbol.ARROW_LEFT,
+                file == null ? "Back" : "Back to preview",
+                () -> optionsOpen = false)
+            .key("import-back"));
+    var headerRow = checkbox(
+            options.header,
+            "First row names the columns",
+            busy
+                ? null
+                : () -> {
+                  options.header = !options.header;
+                  readPreview(s);
+                })
+        .key("header");
+    return col()
+        .gap(16)
+        .children(
+            header,
+            Divider.divider(),
+            Form.form(Form.Labels.ABOVE, Form.row(readingFields(s, busy))),
+            headerRow,
+            Divider.divider(),
+            Form.form(Form.Labels.ABOVE, Form.row(writingFields(busy))),
+            advancedWriting(busy));
+  }
+
+  private Form.Field[] readingFields(State s, boolean busy) {
     Runnable again = () -> readPreview(s);
-    return new Form.Entry[] {
-      file,
+    return new Form.Field[] {
       Form.field(
-          "Delimiter",
-          Select.select(
-                  List.of(DataExportDialog.Options.Delimiter.values()),
-                  options.delimiter,
-                  d -> d.label,
-                  delimiterMenu,
-                  busy
-                      ? null
-                      : d -> {
-                        options.delimiter = d;
-                        again.run();
-                      })
-              .key("delimiter")
-              .label("Delimiter")),
+              "Delimiter",
+              Select.select(
+                      List.of(DataExportDialog.Options.Delimiter.values()),
+                      options.delimiter,
+                      d -> d.label,
+                      delimiterMenu,
+                      busy
+                          ? null
+                          : d -> {
+                            options.delimiter = d;
+                            again.run();
+                          })
+                  .key("delimiter")
+                  .label("Delimiter")
+                  .w(144))
+          .grow(),
       Form.field(
-          "Header",
-          checkbox(
-                  options.header,
-                  "First row names the columns",
-                  busy
-                      ? null
-                      : () -> {
-                        options.header = !options.header;
-                        again.run();
-                      })
-              .key("header")),
+              "Quote",
+              Select.select(
+                      List.of('"', '\''),
+                      options.quote,
+                      c -> c == '"' ? "Double quote \"" : "Single quote '",
+                      quoteMenu,
+                      busy
+                          ? null
+                          : c -> {
+                            options.quote = c;
+                            again.run();
+                          })
+                  .key("quote")
+                  .label("Quote")
+                  .w(165))
+          .grow(),
       Form.field(
-          "Quote",
-          Select.select(
-                  List.of('"', '\''),
-                  options.quote,
-                  c -> c == '"' ? "Double quote \"" : "Single quote '",
-                  quoteMenu,
-                  busy
-                      ? null
-                      : c -> {
-                        options.quote = c;
-                        again.run();
-                      })
-              .key("quote")
-              .label("Quote")),
-      Form.field(
-          "Encoding",
-          Select.select(
-                  List.of(Encoding.values()),
-                  options.encoding,
-                  Encoding::label,
-                  encodingMenu,
-                  busy
-                      ? null
-                      : e -> {
-                        options.encoding = e;
-                        again.run();
-                      })
-              .key("encoding")
-              .label("Encoding")),
+              "Encoding",
+              Select.select(
+                      List.of(Encoding.values()),
+                      options.encoding,
+                      Encoding::label,
+                      encodingMenu,
+                      busy
+                          ? null
+                          : e -> {
+                            options.encoding = e;
+                            again.run();
+                          })
+                  .key("encoding")
+                  .label("Encoding")
+                  .w(148))
+          .grow(),
       Form.field(
               "NULL as",
               TextField.textField(
@@ -540,70 +704,10 @@ final class ImportDialog {
                           })
                   .key("null-text")
                   .label("NULL as")
-                  .wFull())
-          .help("An unquoted value of this text is NULL; a quoted one is the text.")
+                  .w(172))
+          .grow()
+          .help("Only an unquoted match means NULL.")
     };
-  }
-
-  private El previewView(float unit) {
-    if (unreadable != null) {
-      return Callout.callout(Callout.Kind.DANGER, "The file cannot be read so", unreadable)
-          .key("unreadable");
-    }
-    if (preview == null) {
-      return label(
-              Label.Variant.MUTED,
-              file == null ? "Choose a file to see its first rows." : "Reading the file…")
-          .key("preview-note");
-    }
-    var names = preview.names();
-    var rows = preview.rows();
-    var shown = new ArrayList<DataGrid.Column>();
-    for (int c = 0; c < names.size(); c++) {
-      int column = c;
-      shown.add(new DataGrid.Column(
-              names.get(c).isEmpty() ? "Column " + (c + 1) : names.get(c),
-              5 * unit,
-              DataGrid.DataType.TEXT,
-              r -> {
-                var values = rows.get(r);
-                if (column >= values.size()) {
-                  return "";
-                }
-                return values.get(column) == null ? "NULL" : values.get(column);
-              })
-          .sortable(false));
-    }
-    var grid = DataGrid.dataGrid(shown, rows.size(), DataGrid.options().select(previewSelection))
-        .key("preview")
-        .label("Preview of the file")
-        .grow(1);
-    return Card.flush(grid).wFull().h(6 * unit);
-  }
-
-  private Form.Entry[] mappingFields(boolean busy) {
-    var names = preview.names();
-    var choices = new ArrayList<Integer>();
-    choices.add(NONE);
-    IntStream.range(0, names.size()).forEach(choices::add);
-    var fields = new Form.Entry[columns.size()];
-    for (int i = 0; i < columns.size(); i++) {
-      int index = i;
-      var column = columns.get(i);
-      var menu = mappingMenus.computeIfAbsent(i, _ -> new Menu.State());
-      fields[i] = Form.field(
-          column.name(),
-          Select.select(
-                  choices,
-                  mapping[i] < names.size() ? mapping[i] : NONE,
-                  f -> fileColumn(names, f),
-                  menu,
-                  busy ? null : f -> mapping[index] = f)
-              .key("map-" + i)
-              .label(column.name())
-              .w(12 * Theme.CURRENT.get().size().control()));
-    }
-    return fields;
   }
 
   // Why nothing can be imported on a read-only connection.
@@ -619,21 +723,6 @@ final class ImportDialog {
         .key("import-dialog");
   }
 
-  private Form.Field fileField(State s, boolean busy) {
-    Theme t = Theme.CURRENT.get();
-    return Form.field(
-        "File",
-        row()
-            .wFull()
-            .gap(t.space().s())
-            .child(label(file == null ? "None chosen" : file.toString())
-                .key("file")
-                .grow(1))
-            .child(button(SECONDARY, "Choose…", busy ? null : () -> chooseFile(s))
-                .key("choose-file")
-                .label("Choose file")));
-  }
-
   // Cancel while the import runs, else Close.
   private El endButton(boolean busy, Runnable close) {
     if (!busy) {
@@ -642,40 +731,35 @@ final class ImportDialog {
     return button(SECONDARY, "Cancel", cancelling() ? null : this::cancel).key("import-cancel");
   }
 
-  // The file's column as a choice of the mapping.
-  private static String fileColumn(List<String> names, int f) {
-    if (f == NONE) {
-      return "Not imported: its default";
-    }
-    return names.get(f).isEmpty() ? "Column " + (f + 1) : names.get(f);
-  }
-
-  private Form.Entry[] writingFields(boolean busy) {
-    return new Form.Entry[] {
+  private Form.Field[] writingFields(boolean busy) {
+    return new Form.Field[] {
       Form.field(
-          "Before",
-          Radio.radioGroup(
-                  List.of(false, true),
-                  writing.empty(),
-                  empty -> empty ? "Empty the table first" : "Keep its rows",
-                  busy ? null : empty -> writing = writing.withEmpty(empty))
-              .key("before")),
+              "Before",
+              Radio.radioGroup(
+                      List.of(false, true),
+                      writing.empty(),
+                      empty -> empty ? "Empty the table first" : "Keep its rows",
+                      busy ? null : empty -> writing = writing.withEmpty(empty))
+                  .key("before"))
+          .grow(),
       Form.field(
-          "Transaction",
-          Radio.radioGroup(
-                  List.of(Inserts.Commit.values()),
-                  writing.commit(),
-                  c -> c == Inserts.Commit.ONCE ? "All rows or none" : "Commit each batch",
-                  busy ? null : c -> writing = writing.withCommit(c))
-              .key("transaction")),
+              "Transaction",
+              Radio.radioGroup(
+                      List.of(Inserts.Commit.values()),
+                      writing.commit(),
+                      c -> c == Inserts.Commit.ONCE ? "All rows or none" : "Commit each batch",
+                      busy ? null : c -> writing = writing.withCommit(c))
+                  .key("transaction"))
+          .grow(),
       Form.field(
-          "On error",
-          Radio.radioGroup(
-                  List.of(Inserts.OnError.values()),
-                  writing.onError(),
-                  e -> e == Inserts.OnError.STOP ? "Stop at the row" : "Skip the row and go on",
-                  busy ? null : e -> writing = writing.withOnError(e))
-              .key("on-error"))
+              "On error",
+              Radio.radioGroup(
+                      List.of(Inserts.OnError.values()),
+                      writing.onError(),
+                      e -> e == Inserts.OnError.STOP ? "Stop at the row" : "Skip the row and go on",
+                      busy ? null : e -> writing = writing.withOnError(e))
+                  .key("on-error"))
+          .grow()
     };
   }
 
