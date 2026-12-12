@@ -97,10 +97,6 @@ class ConsoleEditTest {
     return app;
   }
 
-  private long writeCount() {
-    return servers.calls.stream().filter(call -> call.startsWith("write ")).count();
-  }
-
   @Test
   void editPreviewAndCommitUpdatesFakeServerAndShowsHint() throws Exception {
     var app = openCustomers();
@@ -128,7 +124,7 @@ class ConsoleEditTest {
 
     // Cancel in DML Preview sends nothing and keeps the pending change.
     c.run(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE + "snap cancelled\n");
-    assertEquals(0, writeCount(), servers.calls.toString());
+    assertEquals(0, servers.writeCount(), servers.calls.toString());
     assertEquals("Alice", servers.rowsOf(CUSTOMERS_PATH).get(0).get(1));
     assertTrue(line(c.tree("cancelled"), "#pending-changes").contains("1 change"));
 
@@ -137,7 +133,7 @@ class ConsoleEditTest {
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
             + SETTLE + "snap committed\n");
-    assertEquals(1, writeCount(), servers.calls.toString());
+    assertEquals(1, servers.writeCount(), servers.calls.toString());
     assertTrue(servers.calls.contains(WRITE_CUSTOMERS), servers.calls.toString());
     assertEquals("Alicia", servers.rowsOf(CUSTOMERS_PATH).get(0).get(1));
     String committed = c.tree("committed");
@@ -174,45 +170,13 @@ class ConsoleEditTest {
     assertTrue(c.tree("pending").contains("Finish editing"), c.tree("pending"));
     assertFalse(c.tree("pending").contains("#chart-bars"));
     assertTrue(c.tree("reverted").contains("#chart-bars"));
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
   void revertSelectionAndRevertAllSendNothing() throws Exception {
-    var app = openCustomers();
-    c.run(app, """
-        press #cell-0-1
-        type "Alicia"
-        key Enter
-        frame
-        press #cell-1-1
-        type "Bobby"
-        key Enter
-        frame
-        snap two
-        """);
-    assertTrue(line(c.tree("two"), "#pending-changes").contains("2 changes"), c.tree("two"));
-
-    // Revert only the selected cell (#cell-0-1).
-    c.run(app, "press #cell-0-1\nframe\npress #revert-selection\nframe\nsnap one\n");
-    String one = c.tree("one");
-    assertTrue(cell(one, 0, 1).contains("\"Alice\""), one);
-    assertTrue(cell(one, 1, 1).contains("\"Bobby\""), one);
-    assertTrue(line(one, "#pending-changes").contains("1 change"), one);
-    assertTrue(line(one, "#revert-selection").contains("disabled"), one);
-    assertFalse(line(one, "#revert-all").contains("disabled"), one);
-
-    // Revert all requires a second press to confirm, then clears the remaining change.
-    c.run(app, "press #revert-all\nframe\nsnap armed\n");
-    assertTrue(
-        line(c.tree("armed"), "#revert-all").contains("label=\"Confirm Revert all\""),
-        c.tree("armed"));
-    assertTrue(cell(c.tree("armed"), 1, 1).contains("\"Bobby\""), c.tree("armed"));
-    c.run(app, "press #revert-all\nframe\nsnap none\n");
-    String none = c.tree("none");
-    assertTrue(cell(none, 1, 1).contains("\"Bob\""), none);
-    assertFalse(none.contains("#pending-changes"), none);
-    assertEquals(0, writeCount(), servers.calls.toString());
+    TableTabEditTest.revertCustomerEdits(c, openCustomers());
+    assertEquals(0, servers.writeCount(), servers.calls.toString());
   }
 
   @Test
@@ -231,7 +195,7 @@ class ConsoleEditTest {
         "press #sql\nkey Enter control\nframe\n" + OPENED + "press #answer-discard\nframe\n"
             + OPENED + SETTLE);
     assertEquals(0, k.tab(app).pendingChanges(false));
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
 
     // 1b. Pinning the result preserves its pending changes when running another statement.
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\npress #pin\nframe\n");
@@ -239,7 +203,7 @@ class ConsoleEditTest {
     assertFalse(c.tree("pinned-run").contains("role=dialog"), c.tree("pinned-run"));
     assertEquals(1, k.tab(app).pendingChanges(false));
     assertEquals(0, k.tab(app).pendingChanges(true));
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
 
     // 2. Switching database asks; Cancel stays, Discard switches.
     app = openCustomers();
@@ -252,7 +216,7 @@ class ConsoleEditTest {
     assertEquals("shop", k.tab(app).database);
     c.run(app, chooseDb + "press #answer-discard\nframe\n" + OPENED + SETTLE);
     assertEquals("analytics", k.tab(app).database);
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
 
     // 3. Switching mode (Auto -> Manual) asks; Cancel stays, Discard switches.
     app = openCustomers();
@@ -266,7 +230,7 @@ class ConsoleEditTest {
         "press role=radio label=\"Manual\"\nframe\n" + OPENED + "press #answer-discard\nframe\n"
             + OPENED + SETTLE);
     assertEquals(ConsoleTab.Mode.MANUAL, k.tab(app).mode);
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
 
     // 4. Closing tab asks; Cancel keeps tab, Discard closes it.
     app = openCustomers();
@@ -279,7 +243,7 @@ class ConsoleEditTest {
         app,
         "press #close-0\nframe\n" + OPENED + "press #answer-discard\nframe\n" + OPENED + SETTLE);
     assertTrue(app.state().consoles(null).isEmpty());
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
@@ -317,7 +281,7 @@ class ConsoleEditTest {
     assertFalse(app.windows().all().isEmpty());
     c.run(app, exit + "press #answer-discard\nframe\n" + OPENED + SETTLE);
     assertTrue(app.windows().all().isEmpty());
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
@@ -400,7 +364,7 @@ class ConsoleEditTest {
     assertTrue(line(failed, "#pending-changes").contains("1 change"));
 
     // 4. CONNECTION_LOST / ABORTED: says outcome is not known, keeps changes, never retries.
-    long beforeLost = writeCount();
+    long beforeLost = servers.writeCount();
     servers.fail(WRITE_CUSTOMERS, QueryException.of(QueryException.Failure.CONNECTION_LOST, "eof"));
     c.run(
         app,
@@ -409,7 +373,7 @@ class ConsoleEditTest {
     String lost = c.tree("lost");
     assertTrue(line(lost, "#write-problem").contains(ConsoleTab.UNSURE), lost);
     assertTrue(line(lost, "#pending-changes").contains("1 change"), lost);
-    assertEquals(beforeLost + 1, writeCount(), "must not retry automatically");
+    assertEquals(beforeLost + 1, servers.writeCount(), "must not retry automatically");
   }
 
   @Test
@@ -465,7 +429,7 @@ class ConsoleEditTest {
     assertFalse(again.contains("#commit-changes"), again);
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n");
     assertEquals(0, k.tab(app).pendingChanges(false));
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
@@ -560,7 +524,7 @@ class ConsoleEditTest {
     String shown = c.tree("twice");
     assertFalse(shown.contains("DML Preview"), shown);
     assertTrue(line(shown, "#write-problem").contains("Row shown twice"), shown);
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test

@@ -24,6 +24,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Binary;
 import dev.hoori.db.core.data.Cut;
 import dev.hoori.db.core.query.QueryException;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -91,10 +92,6 @@ class TableTabEditTest {
     return app;
   }
 
-  private long writeCount() {
-    return servers.calls.stream().filter(call -> call.startsWith("write ")).count();
-  }
-
   private static String clause(String label, String text) {
     return "press role=textbox label=\""
         + label
@@ -132,7 +129,7 @@ class TableTabEditTest {
 
     // Cancel in DML Preview sends nothing and keeps the pending change.
     c.run(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE + "snap cancelled\n");
-    assertEquals(0, writeCount(), servers.calls.toString());
+    assertEquals(0, servers.writeCount(), servers.calls.toString());
     assertEquals("Alice", servers.rowsOf(CUSTOMERS).get(0).get(1));
     assertTrue(line(c.tree("cancelled"), "#pending-changes").contains("1 change"));
 
@@ -141,7 +138,7 @@ class TableTabEditTest {
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
             + SETTLE + "snap committed\n");
-    assertEquals(1, writeCount(), servers.calls.toString());
+    assertEquals(1, servers.writeCount(), servers.calls.toString());
     assertTrue(servers.calls.contains(WRITE_CUSTOMERS), servers.calls.toString());
     assertEquals("Alicia", servers.rowsOf(CUSTOMERS).get(0).get(1));
     String committed = c.tree("committed");
@@ -207,6 +204,8 @@ class TableTabEditTest {
   @Test
   void aHiddenColumnLeavesEditsAndRevertsOnTheColumnsShown() throws Exception {
     var app = openCustomers();
+    // The change to id belongs to the same row, but stays outside the visible selection.
+    c.run(app, "press #cell-0-0\ntype \"42\"\nkey Enter\nframe\n");
     // With id hidden, name shows first.
     c.run(app, TableTabTest.header(0, "Column layout", "Hide column") + """
         press #cell-0-0
@@ -218,15 +217,21 @@ class TableTabEditTest {
     String edited = c.tree("edited");
     assertTrue(cell(edited, 0, 0).contains("\"Alicia\""), edited);
     assertTrue(line(edited, "#pending-changes").contains("1 change"), edited);
-    c.run(app, "press #cell-0-0\nframe\npress #revert-selection\nframe\nsnap reverted\n");
-    String reverted = c.tree("reverted");
+    c.run(app, "press #cell-0-0\nkey A control\nframe\npress #revert-selection\nframe\n");
+    String reverted = app.tree().dump();
     assertTrue(cell(reverted, 0, 0).contains("\"Alice\""), reverted);
-    assertFalse(reverted.contains("#pending-changes"), reverted);
+    assertTrue(line(reverted, "#pending-changes").contains("1 change"), reverted);
+    assertTrue(line(reverted, "#revert-selection").contains("disabled"), reverted);
+    assertEquals("42", t.tab(app).edits.changes.cell(0, 0));
   }
 
   @Test
   void revertSelectionAndRevertAllSendNothing() throws Exception {
-    var app = openCustomers();
+    revertCustomerEdits(c, openCustomers());
+    assertEquals(0, servers.writeCount(), servers.calls.toString());
+  }
+
+  static void revertCustomerEdits(CatalogTreeTest c, App<State> app) throws IOException {
     c.run(app, """
         press #cell-0-1
         type "Alicia"
@@ -236,30 +241,26 @@ class TableTabEditTest {
         type "Bobby"
         key Enter
         frame
-        snap two
         """);
-    assertTrue(line(c.tree("two"), "#pending-changes").contains("2 changes"), c.tree("two"));
+    String two = app.tree().dump();
+    assertTrue(line(two, "#pending-changes").contains("2 changes"), two);
 
-    // Revert only the selected cell (#cell-0-1).
-    c.run(app, "press #cell-0-1\nframe\npress #revert-selection\nframe\nsnap one\n");
-    String one = c.tree("one");
+    c.run(app, "press #cell-0-1\nframe\npress #revert-selection\nframe\n");
+    String one = app.tree().dump();
     assertTrue(cell(one, 0, 1).contains("\"Alice\""), one);
     assertTrue(cell(one, 1, 1).contains("\"Bobby\""), one);
     assertTrue(line(one, "#pending-changes").contains("1 change"), one);
     assertTrue(line(one, "#revert-selection").contains("disabled"), one);
     assertFalse(line(one, "#revert-all").contains("disabled"), one);
 
-    // Revert all requires a second press to confirm, then clears the remaining change.
-    c.run(app, "press #revert-all\nframe\nsnap armed\n");
-    assertTrue(
-        line(c.tree("armed"), "#revert-all").contains("label=\"Confirm Revert all\""),
-        c.tree("armed"));
-    assertTrue(cell(c.tree("armed"), 1, 1).contains("\"Bobby\""), c.tree("armed"));
-    c.run(app, "press #revert-all\nframe\nsnap none\n");
-    String none = c.tree("none");
+    c.run(app, "press #revert-all\nframe\n");
+    String armed = app.tree().dump();
+    assertTrue(line(armed, "#revert-all").contains("label=\"Confirm Revert all\""), armed);
+    assertTrue(cell(armed, 1, 1).contains("\"Bobby\""), armed);
+    c.run(app, "press #revert-all\nframe\n");
+    String none = app.tree().dump();
     assertTrue(cell(none, 1, 1).contains("\"Bob\""), none);
     assertFalse(none.contains("#pending-changes"), none);
-    assertEquals(0, writeCount(), servers.calls.toString());
   }
 
   @Test
@@ -287,7 +288,7 @@ class TableTabEditTest {
         "press role=button label=\"Refresh\" in #table-actions\nframe\n" + OPENED
             + "press #answer-discard\nframe\n" + OPENED + SETTLE);
     assertEquals(0, t.tab(app).pendingChanges());
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
     assertTrue(cell(t.snapped(app, "after-refresh"), 0, 1).contains("\"Alice\""));
 
     // 2. Changed WHERE asks "Discard 1 change?"; Cancel keeps changes, Discard applies WHERE.
@@ -305,7 +306,7 @@ class TableTabEditTest {
     assertEquals(0, t.tab(app).pendingChanges());
     assertEquals("id > 1", t.tab(app).filter.where());
     assertTrue(cell(c.tree("filtered"), 0, 1).contains("\"Bob\""), c.tree("filtered"));
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
 
     // 3. Pressing Enter with unchanged WHERE does not ask.
     c.run(app, "press #cell-0-1\ntype \"Bobby\"\nkey Enter\nframe\n");
@@ -321,7 +322,7 @@ class TableTabEditTest {
     assertEquals(0, t.tab(app).pendingChanges());
     assertEquals("id DESC", t.tab(app).filter.order());
     assertTrue(cell(c.tree("ordered"), 0, 1).contains("\"Carol\""), c.tree("ordered"));
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
@@ -375,7 +376,7 @@ class TableTabEditTest {
     assertEquals("\"name\" DESC", t.tab(app).filter.order());
     assertTrue(line(discarded, "#column-1").contains("sort=descending"), discarded);
     assertTrue(cell(discarded, 0, 1).contains("\"Carol\""), discarded);
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
@@ -416,7 +417,7 @@ class TableTabEditTest {
     assertEquals(where, t.tab(app).filter.where());
     assertTrue(discarded.contains("#filters role=list label=\"Filters\""), discarded);
     assertTrue(cell(discarded, 0, 1).contains("\"Bob\""), discarded);
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   /** A narrow footer keeps its paging inside while a commit runs and a page is read. */
@@ -478,7 +479,7 @@ class TableTabEditTest {
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
             + SETTLE);
-    assertEquals(1, writeCount(), servers.calls.toString());
+    assertEquals(1, servers.writeCount(), servers.calls.toString());
     assertTrue(servers.calls.contains(WRITE_BIG), servers.calls.toString());
     assertEquals("Edited 1", servers.rowsOf(BIG).get(0).get(1));
     assertEquals("name 2", servers.rowsOf(BIG).get(1).get(1));
@@ -822,12 +823,12 @@ class TableTabEditTest {
 
     // 4. Cancel in-flight write marks outcome unknown and keeps changes.
     var gate = servers.hold(WRITE_CUSTOMERS);
-    long writes = writeCount();
+    long writes = servers.writeCount();
     c.run(
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
             + "frame\n");
-    eventually(() -> writeCount() > writes);
+    eventually(() -> servers.writeCount() > writes);
     c.run(app, "frame\nsnap writing\n");
     assertTrue(c.tree("writing").contains("#cancel-write"), c.tree("writing"));
     c.run(app, "press #cancel-write\nframe\n" + OPENED + "snap cancel-write\n");
@@ -936,7 +937,7 @@ class TableTabEditTest {
     c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE);
     assertEquals(1, t.tab(app).pendingChanges());
     assertTrue(app.state().folder(folderId) != null);
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
@@ -997,7 +998,7 @@ class TableTabEditTest {
 
     // 5. Cancel sends nothing and keeps all 3 changes.
     c.run(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE);
-    assertEquals(0, writeCount(), servers.calls.toString());
+    assertEquals(0, servers.writeCount(), servers.calls.toString());
     assertEquals(3, servers.rowsOf(ITEMS).size());
     assertEquals("Alice", servers.rowsOf(ITEMS).get(0).get(1));
     assertEquals(3, t.tab(app).pendingChanges());
@@ -1009,7 +1010,7 @@ class TableTabEditTest {
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
             + SETTLE + "snap after-commit\n");
-    assertEquals(1, writeCount(), servers.calls.toString());
+    assertEquals(1, servers.writeCount(), servers.calls.toString());
     var stored = servers.rowsOf(ITEMS);
     assertEquals(3, stored.size(), stored.toString());
     assertEquals(List.of(1L, "Alicia", "vip"), stored.get(0));
@@ -1083,7 +1084,7 @@ class TableTabEditTest {
     assertTrue(line(afterDel, "#pending-changes").contains("1 change"), afterDel);
     assertFalse(line(afterDel, "#row-1 role=row").contains("value=\"deleted\""), afterDel);
     assertTrue(line(afterDel, "#row-0 role=row").contains("value=\"changed\""), afterDel);
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
@@ -1225,6 +1226,6 @@ class TableTabEditTest {
         c.tree("unsure-preview"));
     // Enter does not commit them: Commit must be pressed.
     c.run(app, "key Enter\nframe\n" + SETTLE);
-    assertEquals(0, writeCount(), servers.calls.toString());
+    assertEquals(0, servers.writeCount(), servers.calls.toString());
   }
 }
