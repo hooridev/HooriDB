@@ -4,7 +4,6 @@ S1117 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.resolve spli
 S1117 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.startBound bound
 S1117 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.start value
 S1117 app/src/main/java/dev/hoori/db/app/RoutineTab.java#RoutineTab.failed said
-S1117 app/src/main/java/dev/hoori/db/app/SqlAssist.java#SqlAssist.Described.of entry
 S1117 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.changesKey value
 S1168 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.columns
 S1168 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.routines
@@ -22,7 +21,6 @@ S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Rename…"
 S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "The connection was lost."
 S1192 app/src/main/java/dev/hoori/db/app/ConsoleTab.java "it switches to "
 S1192 app/src/main/java/dev/hoori/db/app/ConsoleTab.java " so far"
-S135 app/src/main/java/dev/hoori/db/app/SqlCompletion.java#SqlCompletion.joins
 S1845 app/src/main/java/dev/hoori/db/app/Cells.java#Cells preview/PREVIEW
 S1845 app/src/main/java/dev/hoori/db/app/ConnectionColors.java#ConnectionColors choices/CHOICES
 S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog host/HOST
@@ -41,7 +39,6 @@ S1845 app/src/main/java/dev/hoori/db/app/Frame.java#Frame notices/NOTICES
 S1845 app/src/main/java/dev/hoori/db/app/Frame.java#Frame workspace/WORKSPACE
 S1845 app/src/main/java/dev/hoori/db/app/Logos.java#Logos plain/PLAIN
 S1845 app/src/main/java/dev/hoori/db/app/RoutineTab.java#RoutineTab cancel/CANCEL
-S1845 app/src/main/java/dev/hoori/db/app/SqlAssist.java#SqlAssist documentation/DOCUMENTATION
 S1845 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab refresh/REFRESH
 S1845 app/src/main/java/dev/hoori/db/app/Updates.java#Updates dismiss/DISMISS
 S3358 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.explain
@@ -74,7 +71,6 @@ S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.pasteCells
 S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.rejectUnloadedKey
 S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.selectedChanges
 S3776 app/src/main/java/dev/hoori/db/app/ResultsArea.java#ResultsArea.grid
-S3776 app/src/main/java/dev/hoori/db/app/SqlAssist.java#SqlAssist.complete
 S3776 app/src/main/java/dev/hoori/db/app/State.java#State.findScope
 S3776 app/src/main/java/dev/hoori/db/app/State.java#State.persist
 S3776 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.arrived

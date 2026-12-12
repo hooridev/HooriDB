@@ -631,10 +631,8 @@ record SqlCompletion() implements Suggestions.Strategy {
     used.addAll(context.parenthesized());
     boolean aliased = used.stream().anyMatch(r -> r.alias() != null);
     for (var ref : prior) {
-      if (findVirtual(known, context, ref) != null) {
-        continue;
-      }
-      var table = known.table(ref.schema(), ref.name());
+      var table =
+          findVirtual(known, context, ref) == null ? known.table(ref.schema(), ref.name()) : null;
       if (table == null) {
         continue;
       }
@@ -1115,12 +1113,12 @@ record SqlCompletion() implements Suggestions.Strategy {
     var found = new HashMap<String, Boolean>(); // by schema: whether no unread one comes before
     for (var named : SearchPath.tables(known.path, known.tables(), known::key)) {
       var table = named.table();
-      if (!(table.container() instanceof Schema(var _, var schema, var _))) {
+      if (!(table.container() instanceof Schema schema)) {
         tables(known, List.of(table), into);
       } else if (!named.qualified()) {
         // While an earlier schema on the path is not read, the server may take another table
         // for the name: the entry claims none.
-        boolean sure = found.computeIfAbsent(schema, known::unshadowed);
+        boolean sure = found.computeIfAbsent(schema.name(), known::unshadowed);
         into.add(candidate(
             table,
             table.name(),
@@ -1129,8 +1127,8 @@ record SqlCompletion() implements Suggestions.Strategy {
       } else {
         into.add(candidate(
             table,
-            schema + "." + table.name(),
-            Names.quoted(schema, provider) + "." + Names.quoted(table.name(), provider),
+            schema.name() + "." + table.name(),
+            Names.quoted(schema.name(), provider) + "." + Names.quoted(table.name(), provider),
             new Suggestions.Target.OfTable(table)));
       }
     }

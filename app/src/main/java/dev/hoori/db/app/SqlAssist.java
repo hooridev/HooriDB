@@ -5,22 +5,15 @@ import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Completion;
-import com.rethinkj.ui.kit.Markdown;
 import com.rethinkj.ui.kit.MarkdownDocument;
 import dev.hoori.db.app.Suggestions.Target;
 import dev.hoori.db.core.catalog.Column;
-import dev.hoori.db.core.catalog.ForeignKey;
-import dev.hoori.db.core.catalog.Index;
 import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.document.DocumentSession.SampledPath;
-import dev.hoori.db.core.document.ShellHelp;
 import dev.hoori.db.core.sql.Checks;
 import dev.hoori.db.core.sql.Context;
-import dev.hoori.db.core.sql.DataTypes;
-import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Hints;
 import dev.hoori.db.core.sql.Keywords;
 import dev.hoori.db.core.sql.Statements;
@@ -28,7 +21,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -47,8 +39,7 @@ import java.util.function.Supplier;
  */
 final class SqlAssist {
 
-  private static final String PRIMARY_KEY = " · primary key";
-  private static final String DOCUMENTATION = "document a completion";
+  private static final String DESCRIBE = "document a completion";
   private static final String LIVE_LAYER = "live";
   private static final String HINTS_LAYER = "hints";
   private static final String LOOK_UP = "look up the documentation";
@@ -59,29 +50,9 @@ final class SqlAssist {
   /** One statement slice in an editor's text, with its start offset in the full text. */
   record Slice(int start, int end, String text) {}
 
-  /**
-   * The documentation of a completion: of the entry, with what the tree had read of its table on
-   * the app's thread, for the kit to render on another thread.
-   */
-  record Described(
-      Completion.Entry entry,
-      Target target,
-      List<Column> columns,
-      List<ForeignKey> keys,
-      List<Index> indexes,
-      Provider provider) {
+  private record Described(Completion.Entry entry, SqlDocumentation content) {
     MarkdownDocument of(Completion.Entry asked) {
-      if (!asked.equals(entry)) {
-        return null;
-      }
-      return switch (target) {
-        case Target.OfTable(var table) -> tableDoc(table, columns, keys, indexes, provider);
-        case Target.OfColumn(var column) -> columnDoc(column, keys, provider);
-        case Target.OfFunction(var fn) -> functionDoc(fn);
-        case Target.OfRoutine(var routine) -> routineDoc(routine);
-        case Target.OfDataType(var dataType) -> dataTypeDoc(dataType);
-        case Target.OfShell(var entry) -> shellDoc(entry);
-      };
+      return asked.equals(entry) ? content.render() : null;
     }
   }
 
@@ -204,39 +175,19 @@ final class SqlAssist {
       completion.loading(false);
     }
     completion.openAfter(language.opensCompletion());
-    boolean documented = provider != null;
-    if (documented) {
-      completion.documentation(DOCUMENTATION, described == null ? _ -> null : described::of);
-    } else {
+    if (provider == null) {
       described = null;
       completion.documentation(null, null);
+    } else {
+      offerDocumentation();
     }
-    El completing =
-        Completion.completeWithContext(app, code, editor.caret(), completion, context -> {
-          if (suppressTrigger(context)) {
-            return List.of();
-          }
-          List<Completion.Entry> entries;
-          if (standalone) {
-            var slice = slice(context.text(), provider, context.caret(), routineBody);
-            entries = suggestions.at(
-                s,
-                provider,
-                database,
-                slice.text(),
-                context.caret() - slice.start(),
-                context.word(),
-                slice.start());
-          } else {
-            entries = suggestions.at(s, language, provider, context.word());
-          }
-          completion.loading(suggestions.loading(s));
-          if (documented) {
-            describeHighlighted(s, provider, database);
-          }
-          return entries;
-        });
-    if (documented) {
+    El completing = Completion.completeWithContext(
+        app,
+        code,
+        editor.caret(),
+        completion,
+        context -> entries(s, language, provider, database, standalone, context));
+    if (provider != null) {
       describeHighlighted(s, provider, database);
     }
     // Control+Space asks anew, with what was read since the list was made.
@@ -246,6 +197,37 @@ final class SqlAssist {
       }
       return false;
     });
+  }
+
+  private List<Completion.Entry> entries(
+      State s,
+      Language language,
+      Provider provider,
+      String database,
+      boolean standalone,
+      Completion.Context context) {
+    if (suppressTrigger(context)) {
+      return List.of();
+    }
+    List<Completion.Entry> entries;
+    if (standalone) {
+      var slice = slice(context.text(), provider, context.caret(), routineBody);
+      entries = suggestions.at(
+          s,
+          provider,
+          database,
+          slice.text(),
+          context.caret() - slice.start(),
+          context.word(),
+          slice.start());
+    } else {
+      entries = suggestions.at(s, language, provider, context.word());
+    }
+    completion.loading(suggestions.loading(s));
+    if (provider != null) {
+      describeHighlighted(s, provider, database);
+    }
+    return entries;
   }
 
   /**
@@ -285,39 +267,21 @@ final class SqlAssist {
   private void describeHighlighted(State s, Provider provider, String database) {
     int at = completion.highlight();
     var target = completion.isOpen() ? suggestions.target(at) : null;
-    var next =
-        target == null ? null : described(s, provider, database, suggestions.entry(at), target);
+    var next = target == null
+        ? null
+        : new Described(
+            suggestions.entry(at),
+            SqlDocumentation.of(suggestions.known(s, provider, database), target));
     boolean changed = !Objects.equals(described, next);
     described = next;
-    completion.documentation(DOCUMENTATION, described == null ? _ -> null : described::of);
+    offerDocumentation();
     if (changed && described != null) {
       completion.refreshDocumentation();
     }
   }
 
-  private Described described(
-      State s, Provider provider, String database, Completion.Entry entry, Target target) {
-    var known = suggestions.known(s, provider, database);
-    return switch (target) {
-      case Target.OfTable(var table) ->
-        new Described(
-            entry,
-            target,
-            List.copyOf(known.columns(table)),
-            List.copyOf(known.foreignKeys(table)),
-            List.copyOf(known.indexes(table)),
-            provider);
-      case Target.OfColumn(var column) ->
-        new Described(
-            entry,
-            target,
-            List.of(),
-            List.copyOf(known.foreignKeys(column.table())),
-            List.of(),
-            provider);
-      case Target.OfFunction _, Target.OfRoutine _, Target.OfDataType _, Target.OfShell _ ->
-        new Described(entry, target, List.of(), List.of(), List.of(), provider);
-    };
+  private void offerDocumentation() {
+    completion.documentation(DESCRIBE, described == null ? _ -> null : described::of);
   }
 
   private void updateLiveChecks(State s, Provider provider, String database, String text) {
@@ -596,25 +560,8 @@ final class SqlAssist {
 
   /** Quick documentation for a SQL table, column, or function at the character offset, or null. */
   private MarkdownDocument documentation(Suggestions.Known known, String text, int offset) {
-    var provider = known.provider;
-    var target = resolve(known, provider, text, offset);
-    if (target == null) {
-      return null;
-    }
-    return switch (target) {
-      case Target.OfTable(var table)
-      when Language.of(provider).documents() ->
-        collectionDoc(table, known.paths(table), known.indexes(table));
-      case Target.OfTable(var table) ->
-        tableDoc(
-            table, known.columns(table), known.foreignKeys(table), known.indexes(table), provider);
-      case Target.OfColumn(var column) ->
-        columnDoc(column, known.foreignKeys(column.table()), provider);
-      case Target.OfFunction(var fn) -> functionDoc(fn);
-      case Target.OfRoutine(var routine) -> routineDoc(routine);
-      case Target.OfDataType(var dataType) -> dataTypeDoc(dataType);
-      case Target.OfShell(var entry) -> shellDoc(entry);
-    };
+    var target = resolve(known, known.provider, text, offset);
+    return target == null ? null : SqlDocumentation.of(known, target).render();
   }
 
   /** Go-to-table or go-to-routine location for a SQL symbol at the character offset, or null. */
@@ -906,208 +853,6 @@ final class SqlAssist {
     return fallback == null ? null : new Target.OfColumn(fallback);
   }
 
-  private static MarkdownDocument functionDoc(Functions.Function fn) {
-    return Markdown.parse("**Function** `" + fn.signature() + "`\n\n" + fn.summary());
-  }
-
-  private static MarkdownDocument routineDoc(Routine routine) {
-    var kind = switch (routine.kind()) {
-      case FUNCTION -> "Function";
-      case PROCEDURE -> "Procedure";
-      case AGGREGATE -> "Aggregate";
-      case WINDOW -> "Window function";
-    };
-    var md = new StringBuilder();
-    md.append("**")
-        .append(kind)
-        .append("** ")
-        .append(code(routine.container().name() + "." + routine.label()));
-    if (!routine.returns().isEmpty()) {
-      md.append("\n\nReturns ").append(code(routine.returns()));
-    }
-    if (!routine.parameters().isEmpty()) {
-      md.append("\n\n**Parameters**\n\n");
-      for (int i = 0; i < routine.parameters().size(); i++) {
-        if (i > 0) {
-          md.append('\n');
-        }
-        var p = routine.parameters().get(i);
-        md.append("- ");
-        if (p.mode() != Routine.Mode.IN) {
-          md.append(p.mode().name()).append(' ');
-        }
-        if (!p.name().isEmpty()) {
-          md.append(code(p.name())).append(' ');
-        }
-        md.append(code(p.type()));
-      }
-    }
-    return Markdown.parse(md.toString());
-  }
-
-  private static MarkdownDocument dataTypeDoc(DataTypes.DataType dataType) {
-    return Markdown.parse("**Type** " + code(dataType.name()) + "\n\n" + dataType.summary());
-  }
-
-  private static MarkdownDocument shellDoc(ShellHelp.Entry entry) {
-    var heading = entry.name().startsWith("$") ? "Operator" : "Method";
-    return Markdown.parse(
-        "**" + heading + "** " + code(entry.signature()) + "\n\n" + entry.summary());
-  }
-
-  private static MarkdownDocument tableDoc(
-      Table table,
-      List<Column> columns,
-      List<ForeignKey> keys,
-      List<Index> indexes,
-      Provider provider) {
-    var md = new StringBuilder();
-    md.append("**").append(kind(table.kind())).append("** ").append(code(qualified(table)));
-    if (!columns.isEmpty()) {
-      md.append("\n\n");
-      for (int i = 0; i < columns.size(); i++) {
-        if (i > 0) {
-          md.append('\n');
-        }
-        var c = columns.get(i);
-        md.append("- ").append(code(c.name())).append(' ').append(code(c.type()));
-        if (c.keyPosition() > 0) {
-          md.append(PRIMARY_KEY);
-        }
-      }
-    }
-    appendKeys(md, "References", table, ForeignKeys.outgoing(table, keys), false, provider);
-    appendKeys(md, "Referenced by", table, ForeignKeys.incoming(table, keys), true, provider);
-    appendIndexes(md, indexes);
-    return Markdown.parse(md.toString());
-  }
-
-  private static MarkdownDocument collectionDoc(
-      Table collection, List<SampledPath> paths, List<Index> indexes) {
-    var md = new StringBuilder();
-    md.append(collection.kind() == Table.Kind.VIEW ? "**View** " : "**Collection** ")
-        .append(code(qualified(collection)));
-    if (!paths.isEmpty() && paths.getFirst().sampled() > 0) {
-      md.append("\n\n**Sampled fields**\n\n");
-      for (int i = 0; i < paths.size(); i++) {
-        if (i > 0) {
-          md.append('\n');
-        }
-        var path = paths.get(i);
-        md.append("- ")
-            .append(code(path.field().name()))
-            .append(' ')
-            .append(code(path.field().type()))
-            .append(" · in ")
-            .append(path.present())
-            .append(" of ")
-            .append(path.sampled());
-      }
-    }
-    appendIndexes(md, indexes);
-    return Markdown.parse(md.toString());
-  }
-
-  private static MarkdownDocument columnDoc(
-      Column column, List<ForeignKey> keys, Provider provider) {
-    var md = new StringBuilder();
-    md.append("**Column** ").append(code(column.name())).append(' ').append(code(column.type()));
-    if (column.keyPosition() > 0) {
-      md.append(PRIMARY_KEY);
-    } else if (!column.nullable()) {
-      md.append(" · not null");
-    }
-    md.append("\n\nIn ")
-        .append(kind(column.table().kind()).toLowerCase(Locale.ROOT))
-        .append(' ')
-        .append(code(qualified(column.table())));
-    var targets = ForeignKeys.columnTargets(column, keys, provider);
-    if (!targets.isEmpty()) {
-      md.append("\n\n**References**\n\n");
-      for (int i = 0; i < targets.size(); i++) {
-        if (i > 0) {
-          md.append('\n');
-        }
-        var t = targets.get(i);
-        md.append("- → ").append(code(t.target())).append(t.rules());
-      }
-    }
-    appendKeys(
-        md,
-        "Referenced by",
-        column.table(),
-        ForeignKeys.referencingColumn(column, keys),
-        true,
-        provider);
-    return Markdown.parse(md.toString());
-  }
-
-  private static void appendKeys(
-      StringBuilder md,
-      String heading,
-      Table table,
-      List<ForeignKey> keys,
-      boolean incoming,
-      Provider provider) {
-    if (keys.isEmpty()) {
-      return;
-    }
-    md.append("\n\n**").append(heading).append("**\n\n");
-    for (int i = 0; i < keys.size(); i++) {
-      if (i > 0) {
-        md.append('\n');
-      }
-      var key = keys.get(i);
-      md.append("- ")
-          .append(code(key.name()))
-          .append(" · ")
-          .append(code(ForeignKeys.mapping(table, key, incoming)))
-          .append(ForeignKeys.rules(key, provider));
-    }
-  }
-
-  private static void appendIndexes(StringBuilder md, List<Index> indexes) {
-    if (indexes.isEmpty()) {
-      return;
-    }
-    md.append("\n\n**Indexes**\n\n");
-    for (int i = 0; i < indexes.size(); i++) {
-      if (i > 0) {
-        md.append('\n');
-      }
-      var index = indexes.get(i);
-      md.append("- ").append(code(index.name())).append(" (");
-      for (int c = 0; c < index.columns().size(); c++) {
-        if (c > 0) {
-          md.append(", ");
-        }
-        md.append(code(index.columns().get(c)));
-      }
-      md.append(')');
-      if (index.primary()) {
-        md.append(PRIMARY_KEY);
-      } else if (index.unique()) {
-        md.append(" · unique");
-      }
-      if (!index.detail().isEmpty()) {
-        md.append(" · ").append(index.detail());
-      }
-    }
-  }
-
-  private static String kind(Table.Kind kind) {
-    return switch (kind) {
-      case TABLE -> "Table";
-      case FOREIGN -> "Foreign table";
-      case VIEW -> "View";
-      case MATERIALIZED -> "Materialized view";
-    };
-  }
-
-  private static String qualified(Table table) {
-    return table.container().name() + "." + table.name();
-  }
-
   private static String tableKey(Table table) {
     var container = table.container();
     return "t\0"
@@ -1128,22 +873,5 @@ final class SqlAssist {
         + routine.kind()
         + "\0"
         + routine.label();
-  }
-
-  /** Wraps text in a Markdown inline code span, choosing enough backticks to escape any inside. */
-  private static String code(String text) {
-    int max = 0;
-    int run = 0;
-    for (int i = 0; i < text.length(); i++) {
-      if (text.charAt(i) == '`') {
-        max = Math.max(max, ++run);
-      } else {
-        run = 0;
-      }
-    }
-    var ticks = "`".repeat(max + 1);
-    boolean pad =
-        !text.isEmpty() && (text.charAt(0) == '`' || text.charAt(text.length() - 1) == '`');
-    return pad ? ticks + " " + text + " " + ticks : ticks + text + ticks;
   }
 }
