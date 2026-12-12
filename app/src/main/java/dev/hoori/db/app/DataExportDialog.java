@@ -519,7 +519,7 @@ final class DataExportDialog {
     // when the advanced fields are open or the window cannot fit two rows in each pane.
     float full =
         (ExportPreview.ROWS + 1) * t.grid().rowHeight() + t.scrollbars().strip() + 74;
-    float reserved = width < 775 ? 285 : 245;
+    float reserved = width < 775 ? 285f : 245f;
     float height =
         window == null ? full : Math.clamp(window.height() - sides - reserved, 190, full);
     boolean busy = running();
