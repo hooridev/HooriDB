@@ -100,10 +100,15 @@ class DiagramTabTest {
   @Test
   void openingADiagramReadsTwoLevelsAndLetsTheKeyboardOpenARowsTab() throws Exception {
     var app = connected(new Workspace(List.of(SHOP)));
-    c.run(
-        app,
-        "press role=treeitem label=\"order_totals\" right\nframe\nadvance 1\nframe\n"
-            + "snap viewmenu\nkey Escape\nframe\n");
+    c.run(app, """
+        press role=treeitem label="order_totals" right
+        frame
+        advance 1
+        frame
+        snap viewmenu
+        key Escape
+        frame
+        """);
     assertFalse(
         c.tree("viewmenu").contains("role=menuitem label=\"" + DiagramTab.TITLE + "\""),
         c.tree("viewmenu"));
