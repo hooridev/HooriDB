@@ -91,10 +91,10 @@ public final class MySqlFamilyNullability extends NullabilityDialect {
   private static final DateTimeFormatter MYSQL_HISTOGRAM_TIME =
       DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS", Locale.ROOT);
 
-  private final boolean mariaDb;
+  private final boolean useMariaDbSyntax;
 
-  private MySqlFamilyNullability(boolean mariaDb) {
-    this.mariaDb = mariaDb;
+  private MySqlFamilyNullability(boolean useMariaDbSyntax) {
+    this.useMariaDbSyntax = useMariaDbSyntax;
   }
 
   /** Nullability dialect for MySQL. */
@@ -130,7 +130,7 @@ public final class MySqlFamilyNullability extends NullabilityDialect {
         pairs(sql, SET_NULL_FKS + (table.isPresent() ? FILTER_TABLE_FK : ""), params),
         pairsIfReadable(
             sql,
-            (mariaDb ? MARIADB_USABLE_INDEXES : MYSQL_USABLE_INDEXES)
+            (useMariaDbSyntax ? MARIADB_USABLE_INDEXES : MYSQL_USABLE_INDEXES)
                 + (table.isPresent() ? FILTER_TABLE_PLAIN : ""),
             params),
         readStats(sql, table, params));
@@ -157,7 +157,7 @@ public final class MySqlFamilyNullability extends NullabilityDialect {
   /** Wraps a {@code SELECT} statement with the provider's per-statement execution timeout. */
   String applyTimeout(String query, Duration timeout) {
     long millis = Math.max(1L, timeout.toMillis());
-    if (mariaDb) {
+    if (useMariaDbSyntax) {
       double seconds = millis / 1000.0;
       String formatted = millis % 1000 == 0
           ? Long.toString(millis / 1000)
@@ -170,7 +170,7 @@ public final class MySqlFamilyNullability extends NullabilityDialect {
 
   // MariaDB reports a column with no explicit default as the literal text "NULL".
   private Optional<String> normalizeDefault(String raw) {
-    if (raw == null || (mariaDb && "NULL".equals(raw))) {
+    if (raw == null || (useMariaDbSyntax && "NULL".equals(raw))) {
       return Optional.empty();
     }
     return Optional.of(raw);
@@ -178,8 +178,8 @@ public final class MySqlFamilyNullability extends NullabilityDialect {
 
   private Map<ColumnKey, ColumnInfo.StatsEvidence> readStats(
       Sql sql, Optional<String> table, String[] params) throws QueryException {
-    var base = mariaDb ? MARIADB_STATS : MYSQL_STATS;
-    var filter = mariaDb ? " AND table_name = ?" : FILTER_TABLE_PLAIN;
+    var base = useMariaDbSyntax ? MARIADB_STATS : MYSQL_STATS;
+    var filter = useMariaDbSyntax ? " AND table_name = ?" : FILTER_TABLE_PLAIN;
     return stats(
         sql,
         base + (table.isPresent() ? filter : ""),

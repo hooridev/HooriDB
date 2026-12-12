@@ -23,6 +23,8 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Verifies {@link Nullability} against real PostgreSQL, MariaDB, and MySQL {@link TestServer}
@@ -235,17 +237,11 @@ class NullabilityServerTest {
         nullability.queryWithTimeout(sql, "SELECT 1", Duration.ZERO, rs -> rs.getInt(1)));
   }
 
-  @Test
-  void mySqlChecksCatalogVisibleIndexesHistogramsProbeScanAndTimeout() throws Exception {
-    mySqlFamily(Provider.MYSQL);
-  }
-
-  @Test
-  void mariaDbChecksCatalogIgnoredIndexesProbeScanAndTimeout() throws Exception {
-    mySqlFamily(Provider.MARIADB);
-  }
-
-  private static void mySqlFamily(Provider provider) throws Exception {
+  @ParameterizedTest
+  @EnumSource(
+      value = Provider.class,
+      names = {"MYSQL", "MARIADB"})
+  void mySqlFamilyChecksCatalogIndexesProbeScanAndTimeout(Provider provider) throws Exception {
     var server = TestServer.of(provider);
     var name = "nulls_" + suffix();
     Container database = new Database(name, false);
