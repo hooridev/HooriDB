@@ -1,13 +1,15 @@
 package dev.hoori.db.app;
 
 import com.rethinkj.ui.El;
-import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Rail;
 import com.rethinkj.ui.kit.StatusBar;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Toasts;
+import dev.hoori.db.app.AgentRequest.Approval;
+import dev.hoori.db.app.AgentRequest.RequestState;
+import dev.hoori.db.app.AgentRequest.Transport;
 import dev.hoori.db.core.connection.AgentAccess;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Settings;
@@ -25,7 +27,6 @@ import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -87,98 +88,10 @@ final class Agents implements Guard.Guarded {
   private static final SecureRandom RANDOM = new SecureRandom();
   private static final HexFormat HEX = HexFormat.of();
 
-  /** Lifecycle state of one agent request. */
-  enum RequestState {
-    WAITING,
-    CONNECTING,
-    RUNNING,
-    DONE
-  }
-
-  /** Kind of request shown on an approval card. */
-  enum RequestKind {
-    USE_CONNECTION,
-    CATALOG,
-    QUERY,
-    EXECUTE,
-    COMMIT
-  }
-
-  /** One request made by an agent session: waiting for approval, connecting, running, or done. */
-  static final class AgentRequest {
-    final int number;
-    final AgentSession session;
-    final UUID connectionId;
-    final RequestKind kind;
-    final AgentCatalog.Operation operation; // non-null for USE_CONNECTION / CATALOG
-    final String database; // requested database for QUERY / EXECUTE, or pinned db for COMMIT
-    final AgentStatement statement;
-    final int maxRows; // for QUERY
-    final Transport transport;
-    final Instant createdAt;
-    final Instant expiresAt;
-    final CompletableFuture<McpTools.ToolResult> outcome = new CompletableFuture<>();
-    final CodeEditor.State editor = new CodeEditor.State().readOnly(true);
-    RequestState state;
-    String rejectReason = "";
-    boolean grantReads;
-    boolean autoApproved; // approved by the connection's YOLO, without asking
-    Instant startedAt;
-    Lane.Asked runningRead;
-    Lane.Stoppable runningWrite;
-    boolean timedOut;
-    AgentQueries.LaneKey laneKey; // a query's lane, which a stop retires
-    List<String> commitStatements = List.of(); // snapshot shown on a COMMIT card
-    int commitVersion; // write session statementVersion when the COMMIT card was built
-    boolean commitChanged; // true if a statement was added while waiting and the card asks again
-
-    AgentRequest(
-        int number,
-        AgentSession session,
-        UUID connectionId,
-        RequestKind kind,
-        AgentCatalog.Operation operation,
-        String database,
-        AgentStatement statement,
-        int maxRows,
-        Transport transport,
-        Instant now,
-        Instant expiresAt,
-        RequestState state) {
-      this.number = number;
-      this.session = session;
-      this.connectionId = connectionId;
-      this.kind = kind;
-      this.operation = operation;
-      this.database = database;
-      this.statement = statement;
-      this.maxRows = maxRows;
-      this.transport = transport;
-      this.createdAt = now;
-      this.expiresAt = expiresAt;
-      this.state = state;
-    }
-
-    boolean reads() {
-      return kind != RequestKind.EXECUTE && kind != RequestKind.COMMIT;
-    }
-
-    // The database the statement runs on as far as it names it: getSiblingDB's, else the tool's.
-    String targetDatabase() {
-      return statement == null ? database : statement.targetDatabase(database);
-    }
-  }
-
   // What a start read and opened; failure where the listener did not open, its token read all the
   // same.
   private record Started(
       String token, McpServer.Handle handle, McpProtocol protocol, IOException failure) {}
-
-  record Transport(String sessionId, String requestId) {
-    boolean identified() {
-      return sessionId != null && requestId != null;
-    }
-  }
 
   private record Submitted(
       McpTools.ToolResult immediate,
@@ -216,8 +129,8 @@ final class Agents implements Guard.Guarded {
   private int generation;
   private String error;
   private final List<AgentSession> sessions = new ArrayList<>();
-  private final List<AgentRequest> waiting = new ArrayList<>();
-  private final List<AgentRequest> connecting = new ArrayList<>();
+  private final List<Approval> waiting = new ArrayList<>();
+  private final List<Approval> connecting = new ArrayList<>();
   private final Set<UUID> pausedConnections = new HashSet<>();
   private int sessionSeq;
   private int requestSeq;
@@ -263,7 +176,7 @@ final class Agents implements Guard.Guarded {
     return List.copyOf(sessions);
   }
 
-  List<AgentRequest> waitingRequests() {
+  List<Approval> waitingRequests() {
     return List.copyOf(waiting);
   }
 
@@ -780,7 +693,7 @@ final class Agents implements Guard.Guarded {
     }
   }
 
-  private AgentRequest findActiveRequest(AgentSession session) {
+  private Approval findActiveRequest(AgentSession session) {
     if (session.activeRequest != null) {
       return session.activeRequest;
     }
@@ -862,7 +775,7 @@ final class Agents implements Guard.Guarded {
   }
 
   /** Finishes with {@code reason} and takes out of {@code requests} those of the connection. */
-  private void withdraw(State s, List<AgentRequest> requests, UUID connectionId, String reason) {
+  private void withdraw(State s, List<Approval> requests, UUID connectionId, String reason) {
     for (var req : List.copyOf(requests)) {
       if (connectionId.equals(req.connectionId)) {
         requests.remove(req);
@@ -1419,24 +1332,16 @@ final class Agents implements Guard.Guarded {
       return Submitted.of(McpTools.ToolResult.error(
           "A write, commit, or rollback is already running on this connection."));
     }
-    var db = AgentCatalog.optionalName(database);
-    var prepared = new AgentStatement(s, profile, statement);
-    var now = clock.instant();
-    int num = ++requestSeq;
-    var req = new AgentRequest(
-        num,
-        session,
-        profile.id(),
-        RequestKind.EXECUTE,
-        null,
-        db,
-        prepared,
-        0,
-        transport,
-        now,
-        now.plus(REQUEST_EXPIRY),
-        RequestState.WAITING);
-    return registerRequest(s, session, req, false);
+    var req = new AgentRequest.Execute(
+        origin(session, profile.id(), transport),
+        database,
+        new AgentStatement(s, profile, statement));
+    return registerRequest(s, req, false);
+  }
+
+  private AgentRequest.Origin origin(AgentSession session, UUID connection, Transport transport) {
+    return new AgentRequest.Origin(
+        ++requestSeq, session, connection, transport, clock.instant().plus(REQUEST_EXPIRY));
   }
 
   private Submitted submitCommitRequest(
@@ -1464,23 +1369,7 @@ final class Agents implements Guard.Guarded {
     if (commitBlock != null) {
       return Submitted.of(McpTools.ToolResult.error(commitBlock));
     }
-    var now = clock.instant();
-    int num = ++requestSeq;
-    var req = new AgentRequest(
-        num,
-        session,
-        profile.id(),
-        RequestKind.COMMIT,
-        null,
-        ws.pinnedDatabase,
-        null,
-        0,
-        transport,
-        now,
-        now.plus(REQUEST_EXPIRY),
-        RequestState.WAITING);
-    req.commitStatements = List.copyOf(ws.statements);
-    req.commitVersion = ws.statementVersion;
+    var req = new AgentRequest.Commit(origin(session, profile.id(), transport), ws);
     if (session.activeRequest == null) {
       session.activeRequest = req;
     }
@@ -1537,21 +1426,7 @@ final class Agents implements Guard.Guarded {
       return Submitted.of(McpTools.ToolResult.error(
           "Cannot roll back while a commit is running on this connection."));
     }
-    var now = clock.instant();
-    int num = ++requestSeq;
-    var req = new AgentRequest(
-        num,
-        session,
-        profile.id(),
-        RequestKind.COMMIT, // completed directly without approval card
-        null,
-        ws == null ? null : ws.pinnedDatabase,
-        null,
-        0,
-        transport,
-        now,
-        now.plus(REQUEST_EXPIRY),
-        RequestState.RUNNING);
+    var req = new AgentRequest.Rollback(origin(session, profile.id(), transport));
     session.remember(req);
     if (ws != null && ws.runningExecute != null) {
       ws.afterExecute.add(deferredRollback(s, session, ws, req));
@@ -1567,7 +1442,7 @@ final class Agents implements Guard.Guarded {
    * of the write session came to, which rolled back in its place.
    */
   private Consumer<AgentWrites.EndRun> deferredRollback(
-      State s, AgentSession session, AgentWrites.WriteSession ws, AgentRequest req) {
+      State s, AgentSession session, AgentWrites.WriteSession ws, AgentRequest.Rollback req) {
     return new Consumer<>() {
       @Override
       public void accept(AgentWrites.EndRun ended) {
@@ -1590,7 +1465,7 @@ final class Agents implements Guard.Guarded {
   }
 
   private void runRollback(
-      State s, AgentSession session, AgentWrites.WriteSession ws, AgentRequest req) {
+      State s, AgentSession session, AgentWrites.WriteSession ws, AgentRequest.Rollback req) {
     if (!sessions.contains(session)) {
       finishRequest(s, req, McpTools.ToolResult.error("Session ended."));
       return;
@@ -1719,8 +1594,12 @@ final class Agents implements Guard.Guarded {
     if (blocked != null) {
       return Submitted.of(blocked);
     }
-    return startOrQueueCatalogRequest(
-        s, checked.session(), checked.profile().id(), operation, transport);
+    var session = checked.session();
+    var connection = checked.profile().id();
+    boolean approved =
+        session.approvedConnections.contains(connection) && s.catalog.connected(connection);
+    var req = new AgentRequest.Catalog(origin(session, connection, transport), operation);
+    return registerRequest(s, req, approved);
   }
 
   private Submitted submitQueryRequest(
@@ -1744,72 +1623,25 @@ final class Agents implements Guard.Guarded {
     if (blocked != null) {
       return Submitted.of(blocked);
     }
-    var db = AgentCatalog.optionalName(database);
-    var prepared = new AgentStatement(s, profile, statement);
-    return startOrQueueQueryRequest(
-        s, checked.session(), profile.id(), db, prepared, maxRows, transport);
-  }
-
-  private Submitted startOrQueueCatalogRequest(
-      State s,
-      AgentSession session,
-      UUID connectionId,
-      AgentCatalog.Operation operation,
-      Transport transport) {
-    var now = clock.instant();
-    int num = ++requestSeq;
-    boolean alreadyApproved =
-        session.approvedConnections.contains(connectionId) && s.catalog.connected(connectionId);
-    var req = new AgentRequest(
-        num,
-        session,
-        connectionId,
-        alreadyApproved ? RequestKind.CATALOG : RequestKind.USE_CONNECTION,
-        operation,
-        null,
-        null,
-        0,
-        transport,
-        now,
-        now.plus(REQUEST_EXPIRY),
-        alreadyApproved ? RequestState.RUNNING : RequestState.WAITING);
-    return registerRequest(s, session, req, alreadyApproved);
-  }
-
-  private Submitted startOrQueueQueryRequest(
-      State s,
-      AgentSession session,
-      UUID connectionId,
-      String database,
-      AgentStatement statement,
-      int maxRows,
-      Transport transport) {
-    var now = clock.instant();
-    int num = ++requestSeq;
-    boolean granted = session.readGrants.contains(connectionId)
-        && session.approvedConnections.contains(connectionId)
-        && s.catalog.connected(connectionId);
-    var req = new AgentRequest(
-        num,
-        session,
-        connectionId,
-        RequestKind.QUERY,
-        null,
+    var session = checked.session();
+    var connection = profile.id();
+    boolean granted = session.readGrants.contains(connection)
+        && session.approvedConnections.contains(connection)
+        && s.catalog.connected(connection);
+    var req = new AgentRequest.Query(
+        origin(session, connection, transport),
         database,
-        statement,
-        maxRows,
-        transport,
-        now,
-        now.plus(REQUEST_EXPIRY),
-        granted ? RequestState.RUNNING : RequestState.WAITING);
-    return registerRequest(s, session, req, granted);
+        new AgentStatement(s, profile, statement),
+        maxRows);
+    return registerRequest(s, req, granted);
   }
 
-  private Submitted registerRequest(
-      State s, AgentSession session, AgentRequest req, boolean runNow) {
+  private Submitted registerRequest(State s, Approval req, boolean runNow) {
+    var session = req.session;
     session.activeRequest = req;
     session.remember(req);
     if (runNow) {
+      req.state = RequestState.RUNNING;
       startRequest(s, req);
     } else {
       waiting.add(req);
@@ -1827,13 +1659,13 @@ final class Agents implements Guard.Guarded {
    * whose YOLO is on, as the user's Approve would; everything else, MongoDB's queries, the catalog,
    * writes and commits, still waits for the user.
    */
-  private void autoApprove(State s, AgentRequest req) {
+  private void autoApprove(State s, Approval req) {
     var profile = s.profile(req.connectionId);
-    if (req.kind != RequestKind.QUERY
+    if (!(req instanceof AgentRequest.Query query)
         || profile == null
         || !profile.agentAutoApprove()
         || profile.provider().keepsDocuments()
-        || !Reads.select(req.statement.text, profile.provider())) {
+        || !Reads.select(query.statement.text, profile.provider())) {
       return;
     }
     req.autoApproved = true;
@@ -1876,7 +1708,7 @@ final class Agents implements Guard.Guarded {
     return new Submitted(null, requestNumber, req.outcome, null);
   }
 
-  void approve(State s, AgentRequest req) {
+  void approve(State s, Approval req) {
     expireRequests();
     if (req.state != RequestState.WAITING || !waiting.contains(req)) {
       return;
@@ -1890,11 +1722,12 @@ final class Agents implements Guard.Guarded {
       finishRequest(s, req, McpTools.ToolResult.error(UNKNOWN_CONNECTION));
       return;
     }
-    if (req.kind == RequestKind.COMMIT) {
-      approveCommit(s, req, profile);
+    if (req instanceof AgentRequest.Commit commit) {
+      approveCommit(s, commit, profile);
       return;
     }
-    if (req.kind == RequestKind.EXECUTE && !approveExecutePrecheck(s, req, profile)) {
+    if (req instanceof AgentRequest.Execute execute
+        && !approveExecutePrecheck(s, execute, profile)) {
       return;
     }
     waiting.remove(req);
@@ -1919,7 +1752,8 @@ final class Agents implements Guard.Guarded {
     connecting.add(req);
   }
 
-  private boolean approveExecutePrecheck(State s, AgentRequest req, ConnectionProfile profile) {
+  private boolean approveExecutePrecheck(
+      State s, AgentRequest.Execute req, ConnectionProfile profile) {
     if (!allowsWrites(profile)) {
       waiting.remove(req);
       finishRequest(s, req, McpTools.ToolResult.error(READ_ONLY_CONNECTION));
@@ -1942,7 +1776,7 @@ final class Agents implements Guard.Guarded {
     return true;
   }
 
-  private void approveCommit(State s, AgentRequest req, ConnectionProfile profile) {
+  private void approveCommit(State s, AgentRequest.Commit req, ConnectionProfile profile) {
     if (!allowsWrites(profile)) {
       waiting.remove(req);
       finishRequest(s, req, McpTools.ToolResult.error(READ_ONLY_CONNECTION));
@@ -1957,10 +1791,7 @@ final class Agents implements Guard.Guarded {
     }
     // Approval holds only for the statement list shown on the card: a statement added meanwhile
     // updates the card and asks again.
-    if (ws.statementVersion != req.commitVersion) {
-      req.commitStatements = List.copyOf(ws.statements);
-      req.commitVersion = ws.statementVersion;
-      req.commitChanged = true;
+    if (req.refresh(ws)) {
       s.tell(
           Callout.Kind.WARNING,
           "The transaction changed; review the updated statements and approve again.");
@@ -1972,20 +1803,20 @@ final class Agents implements Guard.Guarded {
     startCommitRun(s, req, ws);
   }
 
-  private void approveConnected(State s, AgentRequest req) {
+  private void approveConnected(State s, Approval req) {
     if (req.autoApproved) {
       req.session.yoloConnections.add(req.connectionId);
     } else {
       req.session.approvedConnections.add(req.connectionId);
     }
-    if (req.kind == RequestKind.QUERY && req.grantReads) {
+    if (req instanceof AgentRequest.Query query && query.grantReads) {
       req.session.readGrants.add(req.connectionId);
     }
     req.state = RequestState.RUNNING;
     startRequest(s, req);
   }
 
-  void reject(State s, AgentRequest req) {
+  void reject(State s, Approval req) {
     expireRequests();
     if (req.state != RequestState.WAITING || !waiting.contains(req)) {
       return;
@@ -1998,17 +1829,18 @@ final class Agents implements Guard.Guarded {
     finishRequest(s, req, McpTools.ToolResult.error(msg));
   }
 
-  private void startRequest(State s, AgentRequest req) {
+  private void startRequest(State s, Approval req) {
     req.startedAt = clock.instant();
-    switch (req.kind) {
-      case QUERY -> startQueryRun(s, req);
-      case EXECUTE -> startExecuteRun(s, req);
-      case COMMIT -> startCommitRun(s, req, req.session.writeSession(req.connectionId));
-      case USE_CONNECTION, CATALOG -> startCatalogRead(s, req);
+    switch (req) {
+      case AgentRequest.Query query -> startQueryRun(s, query);
+      case AgentRequest.Execute execute -> startExecuteRun(s, execute);
+      case AgentRequest.Commit commit ->
+        startCommitRun(s, commit, req.session.writeSession(req.connectionId));
+      case AgentRequest.Catalog read -> startCatalogRead(s, read);
     }
   }
 
-  private void startCatalogRead(State s, AgentRequest req) {
+  private void startCatalogRead(State s, AgentRequest.Catalog req) {
     req.runningRead = AgentCatalog.run(s, req.connectionId, req.operation, result -> {
       if (req.state == RequestState.RUNNING) {
         var duration = elapsed(req);
@@ -2018,7 +1850,7 @@ final class Agents implements Guard.Guarded {
     });
   }
 
-  private void startQueryRun(State s, AgentRequest req) {
+  private void startQueryRun(State s, AgentRequest.Query req) {
     scheduleQueryTimeout(s, req);
     var read = AgentQueries.run(
         s,
@@ -2039,7 +1871,7 @@ final class Agents implements Guard.Guarded {
     }
   }
 
-  private void startExecuteRun(State s, AgentRequest req) {
+  private void startExecuteRun(State s, AgentRequest.Execute req) {
     var profile = s.profile(req.connectionId);
     boolean documents = profile != null && profile.provider().keepsDocuments();
     var ws = req.session.writeSessionOrCreate(req.connectionId, documents);
@@ -2052,7 +1884,7 @@ final class Agents implements Guard.Guarded {
     scheduleExecuteTimeout(s, req);
   }
 
-  private void executeDone(State s, AgentRequest req, AgentRun run) {
+  private void executeDone(State s, AgentRequest.Execute req, AgentRun run) {
     // A MongoDB write the server answered as its deadline passed keeps that answer: a success, or a
     // failure that counts what it changed before.
     boolean acknowledged = req.statement.parsed != null
@@ -2078,8 +1910,8 @@ final class Agents implements Guard.Guarded {
     finishRequest(s, req, run.result());
   }
 
-  private void startCommitRun(State s, AgentRequest req, AgentWrites.WriteSession ws) {
-    AgentWrites.commit(s, ws, req.commitStatements.size(), endRun -> {
+  private void startCommitRun(State s, AgentRequest.Commit req, AgentWrites.WriteSession ws) {
+    AgentWrites.commit(s, ws, req.statements().size(), endRun -> {
       if (req.state == RequestState.RUNNING) {
         recordAction(s, req, endRun.outcomeLabel(), endRun.duration());
         finishRequest(s, req, endRun.result());
@@ -2087,7 +1919,7 @@ final class Agents implements Guard.Guarded {
     });
   }
 
-  private void scheduleQueryTimeout(State s, AgentRequest req) {
+  private void scheduleQueryTimeout(State s, AgentRequest.Query req) {
     if (s.app == null) {
       return;
     }
@@ -2096,9 +1928,9 @@ final class Agents implements Guard.Guarded {
     int number = req.number;
     s.app.after(seconds, () -> {
       var stillRunning = session.request(number);
-      if (stillRunning != null && stillRunning.state == RequestState.RUNNING) {
-        stopRunning(s, stillRunning);
-        recordAction(s, stillRunning, "Timed out", queryTimeout);
+      if (stillRunning instanceof AgentRequest.Query query && query.state == RequestState.RUNNING) {
+        stopRunning(s, query);
+        recordAction(s, query, "Timed out", queryTimeout);
         finishRequest(
             s,
             stillRunning,
@@ -2107,7 +1939,7 @@ final class Agents implements Guard.Guarded {
     });
   }
 
-  private void scheduleExecuteTimeout(State s, AgentRequest req) {
+  private void scheduleExecuteTimeout(State s, AgentRequest.Execute req) {
     if (s.app == null) {
       return;
     }
@@ -2125,7 +1957,7 @@ final class Agents implements Guard.Guarded {
     });
   }
 
-  private Duration elapsed(AgentRequest req) {
+  private Duration elapsed(Approval req) {
     if (req.startedAt == null) {
       return Duration.ZERO;
     }
@@ -2133,30 +1965,16 @@ final class Agents implements Guard.Guarded {
     return delta.isNegative() ? Duration.ZERO : delta;
   }
 
-  private void recordAction(State s, AgentRequest req, String outcome, Duration duration) {
+  private void recordAction(State s, Approval req, String outcome, Duration duration) {
     recordAction(s, req, new AgentHistory.Summary(outcome, duration), null);
   }
 
   private void recordAction(
-      State s, AgentRequest req, AgentHistory.Summary summary, AgentHistory.Grid rows) {
+      State s, Approval req, AgentHistory.Summary summary, AgentHistory.Grid rows) {
     if (!sessions.contains(req.session)) {
       return;
     }
-    String tool = switch (req.kind) {
-      case QUERY -> McpProtocol.TOOL_QUERY;
-      case EXECUTE -> McpProtocol.TOOL_EXECUTE;
-      case COMMIT -> McpProtocol.TOOL_COMMIT;
-      case USE_CONNECTION, CATALOG ->
-        req.operation instanceof AgentCatalog.Operation.Describe
-            ? McpProtocol.TOOL_DESCRIBE
-            : McpProtocol.TOOL_LIST_OBJECTS;
-    };
-    String stmt = switch (req.kind) {
-      case QUERY, EXECUTE -> req.statement.forHistory(s, req.connectionId);
-      case COMMIT -> AgentExecute.COMMIT_SQL;
-      case USE_CONNECTION, CATALOG -> AgentsTab.operationTarget(req.operation);
-    };
-    var target = new AgentHistory.Target(req.connectionId, req.targetDatabase(), tool, stmt);
+    var target = req.target(s);
     req.session.history.add(target, summary, clock.instant(), req.autoApproved, rows);
   }
 
@@ -2176,15 +1994,15 @@ final class Agents implements Guard.Guarded {
 
   // A query stopped midway may leave its lane in doubt, and a cancel drops the callback that would
   // retire it: its connection's lanes of the session close, and the next query opens a new one.
-  private static void stopRunning(State s, AgentRequest req) {
-    boolean query = req.runningRead != null && req.laneKey != null;
+  private static void stopRunning(State s, Approval req) {
+    boolean started = req.runningRead != null;
     cancelRunningRead(req);
-    if (query) {
-      AgentQueries.closeLane(s, req.session.readLanes, req.laneKey);
+    if (started && req instanceof AgentRequest.Query query) {
+      AgentQueries.closeLane(s, req.session.readLanes, query.laneKey);
     }
   }
 
-  private static void cancelRunningRead(AgentRequest req) {
+  private static void cancelRunningRead(Approval req) {
     if (req.runningRead != null) {
       var read = req.runningRead;
       req.runningRead = null;
@@ -2231,7 +2049,7 @@ final class Agents implements Guard.Guarded {
     }
   }
 
-  private boolean cancelFromList(State s, List<AgentRequest> list, Transport transport) {
+  private boolean cancelFromList(State s, List<Approval> list, Transport transport) {
     for (var req : List.copyOf(list)) {
       if (transport.equals(req.transport)) {
         list.remove(req);
@@ -2282,12 +2100,12 @@ final class Agents implements Guard.Guarded {
   }
 
   // By the request itself: a Disconnect takes the write session away while its write settles.
-  private static boolean endsByItself(AgentRequest active) {
+  private static boolean endsByItself(Approval active) {
     if (active.state != RequestState.RUNNING) {
       return false;
     }
-    return active.kind == RequestKind.COMMIT
-        || (active.kind == RequestKind.EXECUTE && active.statement.parsed != null);
+    return active instanceof AgentRequest.Commit
+        || active instanceof AgentRequest.Execute write && write.statement.parsed != null;
   }
 
   // A session that outlived its transport, as one whose transaction is open, goes on with the
@@ -2345,7 +2163,7 @@ final class Agents implements Guard.Guarded {
     });
   }
 
-  private void scheduleRequestExpiry(State s, AgentRequest req) {
+  private void scheduleRequestExpiry(State s, Approval req) {
     if (s.app == null) {
       return;
     }
@@ -2354,24 +2172,21 @@ final class Agents implements Guard.Guarded {
     int number = req.number;
     s.app.after(REQUEST_EXPIRY.toSeconds(), () -> {
       var live = session.request(number);
-      if (live != null && live.state == RequestState.WAITING && waiting.remove(live)) {
-        recordAction(s, live, AgentHistory.EXPIRED, Duration.ZERO);
+      if (live instanceof Approval expired
+          && expired.state == RequestState.WAITING
+          && waiting.remove(expired)) {
+        recordAction(s, expired, AgentHistory.EXPIRED, Duration.ZERO);
         finishRequest(s, live, McpTools.ToolResult.error(REQUEST_EXPIRED));
       }
     });
   }
 
-  private void notifyIfBackground(State s, AgentRequest req) {
+  private void notifyIfBackground(State s, Approval req) {
     if (!Taskbar.inBackground(s)) {
       return;
     }
     var connName = safeConnectionName(s, req.connectionId);
-    String verb = switch (req.kind) {
-      case QUERY -> " wants to query ";
-      case EXECUTE -> " wants to execute on ";
-      case COMMIT -> " wants to commit on ";
-      case USE_CONNECTION, CATALOG -> " wants to use ";
-    };
+    String verb = AgentsTab.requestVerb(req);
     s.app.notify(
         "Agent approval needed",
         req.session.client + verb + connName,

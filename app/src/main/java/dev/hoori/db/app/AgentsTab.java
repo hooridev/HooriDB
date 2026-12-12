@@ -28,11 +28,9 @@ import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.mcp.AgentQuery;
-import dev.hoori.db.core.mcp.McpProtocol;
 import dev.hoori.db.core.sql.TransactionControl;
 import java.time.LocalTime;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 
@@ -132,34 +130,6 @@ final class AgentsTab implements Tab {
             keep,
             cancel)
         .key("agents-guard-question");
-  }
-
-  // The call that asked, with its target, so that two requests of one connection tell apart.
-  static String asked(AgentCatalog.Operation operation) {
-    return switch (operation) {
-      case AgentCatalog.Operation.ListObjects(var db, var schema) ->
-        "list_objects " + target(db, schema, null);
-      case AgentCatalog.Operation.Describe(var db, var schema, var table) ->
-        "describe " + target(db, schema, table);
-    };
-  }
-
-  /** Target label of a catalog operation without its tool prefix, for session action rows. */
-  static String operationTarget(AgentCatalog.Operation operation) {
-    return switch (operation) {
-      case AgentCatalog.Operation.ListObjects(var db, var schema) -> target(db, schema, null);
-      case AgentCatalog.Operation.Describe(var db, var schema, var table) ->
-        target(db, schema, table);
-    };
-  }
-
-  // Each name quoted on its own, so that a dot in a name cannot pass for a level.
-  private static String target(String... parts) {
-    var named = Arrays.stream(parts)
-        .filter(part -> part != null && !part.isEmpty())
-        .map(part -> '"' + part.replace("\"", "\"\"") + '"')
-        .toList();
-    return named.isEmpty() ? "(databases)" : String.join(".", named);
   }
 
   /** The tab's title: "Agents", or "Agents (n)" while n approval requests wait. */
@@ -265,7 +235,7 @@ final class AgentsTab implements Tab {
     return content.scroll().grow(1).minSize(0, 0);
   }
 
-  private static El requestCard(State s, Agents.AgentRequest req, Theme t, boolean modal) {
+  private static El requestCard(State s, AgentRequest.Approval req, Theme t, boolean modal) {
     var profile = s.profile(req.connectionId);
     String connName = profile == null ? CONNECTION_FALLBACK : Agents.safeConnectionName(profile);
     boolean connected = s.catalog.connected(req.connectionId);
@@ -276,47 +246,49 @@ final class AgentsTab implements Tab {
         .wFull()
         .gap(t.space().s())
         .align(Style.Align.CENTER)
-        .child(Badge.badge(Badge.Kind.WARNING, requestBadge(req.kind)))
+        .child(Badge.badge(Badge.Kind.WARNING, requestBadge(req)))
         // The client names itself; nothing proves it, which the badge says beside the request.
         .child(Badge.badge(Badge.Kind.NEUTRAL, "Client unverified"))
         .child(Card.spacer())
         .child(label(Label.Variant.SMALL, "#" + req.number));
 
-    El headline = label(Label.Variant.STRONG, req.session.client + requestVerb(req.kind) + connName)
+    El headline = label(Label.Variant.STRONG, req.session.client + requestVerb(req) + connName)
         .wrapText();
 
     El meta = requestMeta(s, req, profile, connName, t);
     var body = col().wFull().gap(t.space().s()).child(top).child(headline).child(meta);
-    switch (req.kind) {
-      case QUERY -> addQueryDetails(body, s, req, profile, connected, blocked, t);
-      case EXECUTE -> addExecuteDetails(body, s, req, profile, connected, t);
-      case COMMIT -> addCommitDetails(body, s, req, profile, t);
-      case USE_CONNECTION, CATALOG -> addCatalogDetails(body, req, connected);
+    switch (req) {
+      case AgentRequest.Query query ->
+        addQueryDetails(body, s, query, profile, connected, blocked, t);
+      case AgentRequest.Execute execute ->
+        addExecuteDetails(body, s, execute, profile, connected, t);
+      case AgentRequest.Commit commit -> addCommitDetails(body, s, commit, profile, t);
+      case AgentRequest.Catalog read -> addCatalogDetails(body, read, connected);
     }
     body.child(requestActions(s, req, disabled, blocked, t));
     return Card.card(Card.Variant.OUTLINED, body).wFull().key("agent-request-" + req.number);
   }
 
-  private static String requestBadge(Agents.RequestKind kind) {
-    return switch (kind) {
-      case QUERY -> "Query";
-      case EXECUTE -> "Execute";
-      case COMMIT -> "Commit";
-      case USE_CONNECTION, CATALOG -> "Use connection";
+  private static String requestBadge(AgentRequest.Approval request) {
+    return switch (request) {
+      case AgentRequest.Query _ -> "Query";
+      case AgentRequest.Execute _ -> "Execute";
+      case AgentRequest.Commit _ -> "Commit";
+      case AgentRequest.Catalog _ -> "Use connection";
     };
   }
 
-  private static String requestVerb(Agents.RequestKind kind) {
-    return switch (kind) {
-      case QUERY -> " wants to query ";
-      case EXECUTE -> " wants to execute on ";
-      case COMMIT -> " wants to commit on ";
-      case USE_CONNECTION, CATALOG -> " wants to use ";
+  static String requestVerb(AgentRequest.Approval request) {
+    return switch (request) {
+      case AgentRequest.Query _ -> " wants to query ";
+      case AgentRequest.Execute _ -> " wants to execute on ";
+      case AgentRequest.Commit _ -> " wants to commit on ";
+      case AgentRequest.Catalog _ -> " wants to use ";
     };
   }
 
   private static El requestMeta(
-      State s, Agents.AgentRequest req, ConnectionProfile profile, String connName, Theme t) {
+      State s, AgentRequest.Approval req, ConnectionProfile profile, String connName, Theme t) {
     String db = displayDatabase(s, req, profile);
     return row()
         .wFull()
@@ -336,17 +308,15 @@ final class AgentsTab implements Tab {
   }
 
   private static String displayDatabase(
-      State s, Agents.AgentRequest req, ConnectionProfile profile) {
+      State s, AgentRequest.Approval req, ConnectionProfile profile) {
     var target = req.targetDatabase();
     if (target != null && !target.isEmpty()) {
       return target;
     }
-    if (req.kind != Agents.RequestKind.QUERY
-        && req.kind != Agents.RequestKind.EXECUTE
-        && req.kind != Agents.RequestKind.COMMIT) {
+    if (req instanceof AgentRequest.Catalog) {
       return null;
     }
-    if (req.kind == Agents.RequestKind.EXECUTE || req.kind == Agents.RequestKind.COMMIT) {
+    if (!req.reads()) {
       var ws = req.session.writeSession(req.connectionId);
       if (ws != null && ws.pinnedDatabase != null && !ws.pinnedDatabase.isEmpty()) {
         return ws.pinnedDatabase;
@@ -367,8 +337,10 @@ final class AgentsTab implements Tab {
         : null;
   }
 
-  private static void addCatalogDetails(El body, Agents.AgentRequest req, boolean connected) {
-    body.child(label(Label.Variant.SMALL, "Asks for: " + asked(req.operation)).ellipsis());
+  private static void addCatalogDetails(El body, AgentRequest.Catalog req, boolean connected) {
+    body.child(label(
+            Label.Variant.SMALL, "Asks for: " + req.operation.tool() + " " + req.operation.target())
+        .ellipsis());
     String note = connected
         ? "Lets this session read its catalog."
         : "Connects the database and lets this session read its catalog.";
@@ -378,7 +350,7 @@ final class AgentsTab implements Tab {
   private static void addQueryDetails(
       El body,
       State s,
-      Agents.AgentRequest req,
+      AgentRequest.Query req,
       ConnectionProfile profile,
       boolean connected,
       boolean blocked,
@@ -388,7 +360,7 @@ final class AgentsTab implements Tab {
         : "Asks for: query (max " + req.maxRows + " rows)";
     body.child(label(Label.Variant.SMALL, asks).ellipsis());
 
-    addRepeatNotice(body, s, req, McpProtocol.TOOL_QUERY);
+    addRepeatNotice(body, s, req);
     body.child(statementEditor(s, req, profile, req.statement.masked, "query-statement-", t));
 
     if (profile != null) {
@@ -417,7 +389,7 @@ final class AgentsTab implements Tab {
   private static void addExecuteDetails(
       El body,
       State s,
-      Agents.AgentRequest req,
+      AgentRequest.Execute req,
       ConnectionProfile profile,
       boolean connected,
       Theme t) {
@@ -433,7 +405,7 @@ final class AgentsTab implements Tab {
                 : executeTransactionLine(ws, commitsImplicitly))
         .wrapText());
 
-    addRepeatNotice(body, s, req, McpProtocol.TOOL_EXECUTE);
+    addRepeatNotice(body, s, req);
     body.child(statementEditor(s, req, profile, req.statement.masked, "execute-statement-", t));
 
     if (profile != null) {
@@ -487,15 +459,15 @@ final class AgentsTab implements Tab {
   }
 
   private static void addCommitDetails(
-      El body, State s, Agents.AgentRequest req, ConnectionProfile profile, Theme t) {
+      El body, State s, AgentRequest.Commit req, ConnectionProfile profile, Theme t) {
     var ws = req.session.writeSession(req.connectionId);
     String stateText =
         ws != null && ws.txState() == AgentWrites.TxState.POSSIBLY_OPEN ? "possibly open" : "open";
-    int count = req.commitStatements.size();
+    int count = req.statements().size();
     body.child(
         label(Label.Variant.SMALL, "Transaction: " + stateText + " · " + statementCount(count))
             .ellipsis());
-    if (req.commitChanged) {
+    if (req.changed()) {
       body.child(Callout.callout(
               Callout.Kind.WARNING,
               "Transaction changed",
@@ -505,7 +477,7 @@ final class AgentsTab implements Tab {
     }
     body.child(label(Label.Variant.SMALL, "Statements in this transaction (" + count + ")"));
     body.child(statementEditor(
-        s, req, profile, formatCommitStatements(req.commitStatements), "commit-statements-", t));
+        s, req, profile, formatCommitStatements(req.statements()), "commit-statements-", t));
     body.child(label(
             Label.Variant.SMALL,
             "Approving sends COMMIT for these statements. HooriDB checks the transaction status"
@@ -531,9 +503,8 @@ final class AgentsTab implements Tab {
     return sb.toString();
   }
 
-  private static void addRepeatNotice(El body, State s, Agents.AgentRequest req, String tool) {
-    var prior = req.session.history.previous(new AgentHistory.Target(
-        req.connectionId, req.targetDatabase(), tool, req.statement.masked));
+  private static void addRepeatNotice(El body, State s, AgentRequest.Statement req) {
+    var prior = req.session.history.previous(req.shownTarget());
     if (prior != null) {
       String at = TIME.text(LocalTime.ofInstant(prior.at(), s.zone));
       body.child(Callout.callout(
@@ -549,7 +520,7 @@ final class AgentsTab implements Tab {
 
   private static El statementEditor(
       State s,
-      Agents.AgentRequest req,
+      AgentRequest.Approval req,
       ConnectionProfile profile,
       String text,
       String keyPrefix,
@@ -573,7 +544,7 @@ final class AgentsTab implements Tab {
   }
 
   private static El requestActions(
-      State s, Agents.AgentRequest req, boolean disabled, boolean blocked, Theme t) {
+      State s, AgentRequest.Approval req, boolean disabled, boolean blocked, Theme t) {
     El reason = TextField.textField(
             Prop.of(() -> req.rejectReason, v -> req.rejectReason = v),
             "Reason for rejecting (optional)")

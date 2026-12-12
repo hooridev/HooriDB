@@ -1,7 +1,6 @@
 package dev.hoori.db.app;
 
-import dev.hoori.db.app.Agents.AgentRequest;
-import dev.hoori.db.app.Agents.RequestState;
+import dev.hoori.db.app.AgentRequest.RequestState;
 import dev.hoori.db.core.mcp.McpTools;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -29,7 +28,7 @@ final class AgentSession {
   final Map<AgentQueries.LaneKey, CatalogTree.Session> readLanes = new LinkedHashMap<>();
   final Map<UUID, AgentWrites.WriteSession> writes = new LinkedHashMap<>();
   final AgentHistory history = new AgentHistory();
-  AgentRequest activeRequest;
+  AgentRequest.Approval activeRequest;
   // Its last requests, for await_approval; older outcomes are let go, so memory stays bounded.
   // Unfinished ones stay addressable, and one waiting at the head does not stop the trimming.
   private final Map<Integer, AgentRequest> requests = new LinkedHashMap<>();
@@ -45,8 +44,12 @@ final class AgentSession {
 
   void finish(AgentRequest request, McpTools.ToolResult result) {
     request.state = RequestState.DONE;
-    request.runningRead = null;
-    request.runningWrite = null;
+    if (request instanceof AgentRequest.Approval approval) {
+      approval.runningRead = null;
+    }
+    if (request instanceof AgentRequest.Execute execute) {
+      execute.runningWrite = null;
+    }
     if (activeRequest == request) {
       activeRequest = null;
     }

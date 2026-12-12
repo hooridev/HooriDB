@@ -2220,8 +2220,9 @@ class AgentsTest {
       assertFalse(
           rig.servers.calls.contains("run " + PG_HOST + " COMMIT"),
           "changed transaction must re-ask before committing");
-      assertEquals(1, s.agents.waitingRequests().size());
-      assertTrue(s.agents.waitingRequests().getFirst().commitChanged);
+      var revised = rig.app.tree().dump();
+      assertTrue(revised.contains("Transaction changed"), revised);
+      assertTrue(revised.contains("Statements in this transaction (3)"), revised);
 
       // Approving the updated list checks status and sends COMMIT under Purpose.TRANSACTION.
       Script.run("press #approve-request-" + commitReq + "\n" + AWAIT_FRAME, rig.app, rig.out);
@@ -2999,12 +3000,13 @@ class AgentsTest {
   @Test
   void doneRequestsAreLetGoPastAnUnfinishedOneThatStaysAddressable() {
     var session = new AgentSession(1, "handle", "client", null, Instant.EPOCH);
-    var waiting = request(session, 1, Agents.RequestState.WAITING);
+    var waiting = new AgentRequest.Catalog(
+        request(session, 1), new AgentCatalog.Operation.ListObjects(null, null));
     session.remember(waiting);
     int end = AgentSession.KEPT_REQUESTS * 2;
     var result = ToolResult.error("ended");
     for (int n = 2; n <= end; n++) {
-      var req = request(session, n, Agents.RequestState.RUNNING);
+      var req = new AgentRequest.Rollback(request(session, n));
       session.remember(req);
       session.finish(req, result);
     }
@@ -3020,7 +3022,7 @@ class AgentsTest {
     var session = new AgentSession(1, "handle", "client", null, Instant.EPOCH);
     int end = AgentSession.KEPT_REQUESTS * 2;
     for (int n = 1; n <= end; n++) {
-      session.remember(request(session, n, Agents.RequestState.RUNNING));
+      session.remember(new AgentRequest.Rollback(request(session, n)));
     }
     var result = ToolResult.error("ended");
     for (int n = 1; n <= end; n++) {
@@ -3034,21 +3036,9 @@ class AgentsTest {
     assertEquals(result, session.request(end).outcome.join());
   }
 
-  private static Agents.AgentRequest request(
-      AgentSession session, int number, Agents.RequestState state) {
-    return new Agents.AgentRequest(
-        number,
-        session,
-        null,
-        Agents.RequestKind.COMMIT,
-        null,
-        null,
-        null,
-        0,
-        new Agents.Transport(null, null),
-        Instant.EPOCH,
-        Instant.EPOCH,
-        state);
+  private static AgentRequest.Origin request(AgentSession session, int number) {
+    return new AgentRequest.Origin(
+        number, session, null, new AgentRequest.Transport(null, null), Instant.EPOCH);
   }
 
   @Test
@@ -3180,7 +3170,7 @@ class AgentsTest {
     assertFalse(out.at(POINTER_IS_ERROR).asBoolean(), out.toString());
   }
 
-  private static Agents.AgentRequest approveWaiting(State s, int number) {
+  private static AgentRequest.Approval approveWaiting(State s, int number) {
     var request = s.agents.waitingRequests().stream()
         .filter(r -> r.number == number)
         .findFirst()
@@ -3795,12 +3785,12 @@ class AgentsTest {
   }
 
   // Approves a write held at the server, then ends its session while it runs.
-  private static Agents.AgentRequest heldWriteAsSessionEnds(
+  private static AgentRequest.Approval heldWriteAsSessionEnds(
       Rig rig, String session, UUID connectionId, String statement) throws Exception {
     return heldWriteAsSessionEnds(rig, session, connectionId, statement, () -> {});
   }
 
-  private static Agents.AgentRequest heldWriteAsSessionEnds(
+  private static AgentRequest.Approval heldWriteAsSessionEnds(
       Rig rig, String session, UUID connectionId, String statement, Runnable beforeEnd)
       throws Exception {
     var s = rig.app.state();
