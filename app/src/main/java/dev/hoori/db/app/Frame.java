@@ -2,17 +2,12 @@ package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
 import static com.rethinkj.ui.El.el;
-import static com.rethinkj.ui.El.row;
 import static com.rethinkj.ui.kit.Button.button;
-import static com.rethinkj.ui.kit.EmptyState.emptyState;
 import static com.rethinkj.ui.kit.Label.label;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
-import com.rethinkj.ui.Image;
 import com.rethinkj.ui.Key;
-import com.rethinkj.ui.Len;
-import com.rethinkj.ui.Side;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.kit.AppShell;
 import com.rethinkj.ui.kit.Badge;
@@ -23,48 +18,24 @@ import com.rethinkj.ui.kit.CommandPalette;
 import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.FilterList;
-import com.rethinkj.ui.kit.Format;
-import com.rethinkj.ui.kit.Icon;
-import com.rethinkj.ui.kit.Kbd;
 import com.rethinkj.ui.kit.Label;
-import com.rethinkj.ui.kit.Markdown;
 import com.rethinkj.ui.kit.Menu;
-import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Properties;
-import com.rethinkj.ui.kit.Rail;
-import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.StatusBar;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TabGroups;
-import com.rethinkj.ui.kit.Tabs;
 import com.rethinkj.ui.kit.Theme;
-import com.rethinkj.ui.kit.Tooltip;
-import com.rethinkj.ui.kit.Tree;
-import com.rethinkj.ui.svg.Svg;
 import com.rethinkj.ui.window.Windows;
-import dev.hoori.db.core.catalog.Routine;
-import dev.hoori.db.core.catalog.Table;
-import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.update.Channel;
-import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.UUID;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /** The main window: menus in the title bar, the catalog beside the tabs, the status line. */
 final class Frame {
 
-  /** The sidebar's title, the tree's label, and the item that focuses it. */
-  private static final String WORKSPACE = "Workspace";
-
   private static final String TAB_LIST = "tablist";
-  // A launchpad card is at least this wide, for its title beside its keys; two fit in its 540.
-  private static final int WELCOME_CARD = 240;
 
   private Frame() {}
 
@@ -109,13 +80,7 @@ final class Frame {
         modal || s.guard.exiting()
             ? null
             : () -> SettingsWindow.open(s, SettingsWindow.Page.APPEARANCE)));
-    El workspace = row()
-        .grow(1)
-        .minSize(0, 0)
-        // The rail has its own padding. Use the shell's left inset for it so the grid keeps
-        // room for the table actions and the result footer.
-        .child(rail(s, modal).margin(0, 0, 0, -t.space().m()))
-        .child(s.statements.panel.around(s, sidebar(s, modal, tabs)).grow(1));
+    El workspace = Sidebar.around(s, modal, tabs);
     El status = StatusBar.statusBar(
             Arrays.asList(
                 connections(s),
@@ -238,122 +203,15 @@ final class Frame {
     s.tabs.hueIndicator(!inTitle);
     El tabs = s.tabs.tabs(
         group.frame(),
-        tab -> tabHeader(s, tab),
-        tab -> switch (tab) {
-          case null -> s.inMain(group) ? welcome(s, group) : null;
-          case TableTab x -> x.view(s, app);
-          case ConsoleTab x -> x.view(s, app);
-          case MonitorTab x -> x.view(s, app);
-          case ViewTab x -> x.content(s, app);
-          case TransferTab x -> x.view(s);
-          case SyncTab x -> x.view(s, app);
-          case RoutineTab x -> x.view(s, app);
-          case FindTab x -> x.view(s, app);
-          case TypesTab x -> x.view(s, app);
-          case DiagramTab x -> x.view(s);
-          case NullabilityTab x -> x.view(s, app);
-          case AgentsTab x -> x.view(s, modal);
-        },
+        tab -> WindowTabs.header(s, tab),
+        tab -> tab == null && s.inMain(group)
+            ? Welcome.view(s, group, !mainDialog(s))
+            : WindowTabs.content(s, app, tab, modal),
         inTitle ? start::add : null);
     if (single && group.active() >= 0) {
       followTabFocus(app, inTitle, inTitle ? start.getLast() : tabs);
     }
     return tabs;
-  }
-
-  private static Tabs.Tab tabHeader(State s, Tab tab) {
-    return switch (tab) {
-      case TableTab x ->
-        new Tabs.Tab(
-                s.title(x),
-                true,
-                x.atStake(),
-                CatalogModel.tableIcon(s, x.id, x.table),
-                ConnectionColors.hue(s.color(x.id)),
-                x.opening != null || x.counting != null || x.writingChanges())
-            .tooltip(tip(s, x.id, x.path()));
-      // What may be open is changes not yet committed: the tab's dot.
-      case ConsoleTab x ->
-        new Tabs.Tab(
-                s.title(x),
-                true,
-                x.atStake(),
-                x.isQuery() ? Glyphs.query(x.queryLanguage) : Symbol.CODE,
-                ConnectionColors.hue(s.color(x.id)),
-                x.busy())
-            .tooltip(tip(s, x.id, x.database));
-      case MonitorTab x ->
-        new Tabs.Tab(s.title(x))
-            .icon(Symbol.SERVER)
-            .hue(ConnectionColors.hue(s.color(x.id)))
-            .busy(x.busy())
-            .tooltip(tip(s, x.id));
-      // What is at stake is the edited definition: the tab's dot.
-      case ViewTab x ->
-        new Tabs.Tab(
-                s.title(x),
-                true,
-                x.edited(),
-                x.view == null ? Glyphs.VIEW : Glyphs.table(x.view.kind()),
-                ConnectionColors.hue(s.color(x.id)),
-                x.busy())
-            .tooltip(tip(
-                s,
-                x.id,
-                FindTab.place(x.container),
-                x.view == null ? x.name.strip() : x.view.name()));
-      case TransferTab x ->
-        new Tabs.Tab(s.title(x))
-            .icon(Symbol.COPY)
-            .hue(ConnectionColors.hue(s.color(x.connectionId())))
-            .busy(x.busy())
-            .tooltip(tip(s, x.connectionId(), x.source.database, x.source.schema));
-      case SyncTab x ->
-        new Tabs.Tab(s.title(x))
-            .icon(Symbol.ARROW_SYNC)
-            .hue(ConnectionColors.hue(s.color(x.id)))
-            .busy(x.busy())
-            .tooltip(tip(s, x.id, FindTab.place(x.table.container()), x.table.name()));
-      // What is edited and not saved: the tab's dot.
-      case RoutineTab x ->
-        new Tabs.Tab(
-                s.title(x),
-                true,
-                x.atStake(Guard.Scope.BOTH),
-                x.routine != null && x.routine.kind() == Routine.Kind.PROCEDURE
-                    ? Symbol.CODE
-                    : Symbol.MATH_FORMULA,
-                ConnectionColors.hue(s.color(x.id)),
-                x.busy())
-            .tooltip(tip(s, x.id, x.path(), x.routine == null ? "" : x.name()));
-      case FindTab x ->
-        new Tabs.Tab(s.title(x))
-            .icon(Symbol.SEARCH)
-            .hue(ConnectionColors.hue(s.color(x.id)))
-            .busy(x.busy())
-            .tooltip(tip(s, x.id, x.place()));
-      case TypesTab x ->
-        new Tabs.Tab(s.title(x))
-            .icon(Symbol.BRACES)
-            .hue(ConnectionColors.hue(s.color(x.id)))
-            .busy(x.busy())
-            .tooltip(tip(
-                s, x.id, FindTab.place(x.container), x.table.map(Table::name).orElse("")));
-      case DiagramTab x ->
-        new Tabs.Tab(x.tabTitle(s))
-            .icon(Symbol.SHAPES)
-            .hue(ConnectionColors.hue(s.color(x.id)))
-            .busy(x.busy())
-            .tooltip(tip(s, x.id, x.database, x.schema, x.tableName));
-      case NullabilityTab x ->
-        new Tabs.Tab(x.tabTitle(s))
-            .icon(Symbol.CHECKMARK_CIRCLE)
-            .hue(ConnectionColors.hue(s.color(x.id)))
-            .busy(x.busy())
-            .tooltip(tip(
-                s, x.id, FindTab.place(x.container), x.table.map(Table::name).orElse("")));
-      case AgentsTab x -> new Tabs.Tab(x.tabTitle(s)).icon(Symbol.PLUG_CONNECTED);
-    };
   }
 
   /** Moving the strip between parents loses its focus path. Leave nested result tabs alone. */
@@ -370,247 +228,9 @@ final class Frame {
     }
   }
 
-  /**
-   * The welcome launchpad while no tabs are open, with the window decoration behind HooriDB's
-   * mark, quick actions and launchers for saved connections.
-   */
-  private static El welcome(State s, TabGroups.Group<Tab> group) {
-    Theme t = Theme.CURRENT.get();
-    var palette = s.palette(group);
-    boolean free = !mainDialog(s);
-    El hero = col()
-        .wFull()
-        .align(Style.Align.CENTER)
-        .gap(t.space().s())
-        .child(Ribbons.behindLogo(t, s.decoration()))
-        .child(el().size(48, 48)
-            .radius(t.radius().large() + 4)
-            .fill(t.surface().band())
-            .border(t.size().stroke(), t.border().subtle())
-            .center()
-            .child(el().size(36, 36).child(HooriDb.appIcon(36, Symbol.DATABASE))))
-        .child(label(Label.Variant.TITLE, HooriDb.NAME).margin(t.space().s(), 0, 0, 0))
-        .child(label(
-                Label.Variant.MUTED,
-                s.profiles.isEmpty()
-                    ? "Connect a database to browse schemas, inspect data and run queries."
-                    : "Open a table from the workspace, or jump straight into a workflow.")
-            .wrapText()
-            .textAlign(Style.Align.CENTER));
-
-    hero.style().maxWidth = Len.px(800);
-
-    // Two cards a line where they fit, else one a line, so a narrow pane cuts no label.
-    El grid = col()
-        .wFull()
-        .gap(t.space().m())
-        .child(row()
-            .wFull()
-            .wrap()
-            .gap(t.space().m())
-            .child(welcomeAction(
-                t,
-                Symbol.ADD,
-                "Create a connection",
-                "PostgreSQL, MySQL, MariaDB, SQLite, H2 or MongoDB",
-                null,
-                free && s.canChange() ? s::newConnection : null))
-            .child(welcomeAction(
-                t,
-                Symbol.SEARCH,
-                "Quick commands",
-                "Search commands and actions",
-                new Key("P", Key.CONTROL | Key.SHIFT, false),
-                free ? palette::open : null)))
-        .child(row()
-            .wFull()
-            .wrap()
-            .gap(t.space().m())
-            .child(welcomeAction(
-                t,
-                Symbol.TABLE,
-                "Go to table",
-                "Jump to any table, view or saved query",
-                new Key("P", Key.CONTROL, false),
-                free ? () -> palette.open(GoTo.PREFIX) : null))
-            .child(welcomeAction(
-                t,
-                Symbol.SETTINGS,
-                "Preferences",
-                "Theme, accent, row density and editor",
-                new Key(",", Key.CONTROL, false),
-                free && !s.guard.exiting() ? () -> SettingsWindow.open(s) : null)));
-
-    El inner = col().wFull().align(Style.Align.CENTER).gap(t.space().xl()).child(grid);
-    inner.style().maxWidth = Len.px(540);
-
-    if (!s.profiles.isEmpty()) {
-      inner.child(quickConsole(s, group, free));
-    }
-
-    // Centered in the pane, at least as high as it, and scrolled where the pane is lower.
-    El page =
-        col().wFull().center().padding(t.space().xxl()).gap(t.space().xl()).children(hero, inner);
-    page.style().minHeight = Len.percent(1);
-    return col()
-        .role("status")
-        .label("No tabs open")
-        .grow(1)
-        .minSize(0, 0)
-        .scroll()
-        .child(page);
-  }
-
-  /** The shell's ribbons, spread across the welcome pane and crossing under the 48 px mark. */
-  private static final class Ribbons {
-    private static final Svg WAVE = lines(false);
-    private static final Svg ORBIT = lines(true);
-
-    static El behindLogo(Theme theme, AppShell.Decoration decoration) {
-      if (decoration == AppShell.Decoration.PLAIN) {
-        return null;
-      }
-      return El.vector(decoration == AppShell.Decoration.ORBIT ? ORBIT : WAVE)
-          .key("welcome-ribbons")
-          .absolute(0, -24)
-          .wFull()
-          .h(96)
-          .fit(Image.Fit.FILL)
-          .color(theme.accent().edge())
-          .opacity(theme.caption().glow() * 0.75f)
-          .inert();
-    }
-
-    private static Svg lines(boolean orbit) {
-      var curves = new StringBuilder();
-      for (int i = -6; i <= 6; i++) {
-        curves
-            .append("M0 ")
-            .append(20 + 2 * i)
-            .append(" C210 ")
-            .append(156 + 5 * i)
-            .append(" 590 ")
-            .append(-60 + 5 * i)
-            .append(" 800 ")
-            .append(76 + 2 * i);
-      }
-      return Svg.parse("""
-          <svg viewBox="0 0 800 96">
-            <defs>
-              <linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" x2="800">
-                <stop offset="0" stop-opacity="0"/>
-                <stop offset=".25"/>
-                <stop offset=".75"/>
-                <stop offset="1" stop-opacity="0"/>
-              </linearGradient>
-            </defs>
-            <g fill="none" stroke="url(#fade)">
-              <path id="lines" d="%s"/>
-              %s
-            </g>
-          </svg>
-          """.formatted(
-                  curves,
-                  orbit
-                      ? "<use href=\"#lines\" transform=\"translate(0 96) scale(1 -1)\" opacity=\".8\"/>"
-                      : ""))
-          .monochrome();
-    }
-  }
-
-  /** Launchers of a console on each of the first saved connections. */
-  private static El quickConsole(State s, TabGroups.Group<Tab> group, boolean free) {
-    Theme t = Theme.CURRENT.get();
-    El chips = row().wFull().wrap().justify(Style.Content.CENTER).gap(t.space().s());
-    int limit = Math.min(4, s.profiles.size());
-    for (int i = 0; i < limit; i++) {
-      ConnectionProfile p = s.profiles.get(i);
-      El chip = row()
-          .h(t.size().control() + t.space().s())
-          .padding(0, t.space().l())
-          .gap(t.space().s())
-          .align(Style.Align.CENTER)
-          .radius(t.radius().medium())
-          .fill(t.surface().band())
-          .border(t.size().stroke(), t.border().subtle())
-          .child(
-              p.color() == null
-                  ? null
-                  : el().size(6, 6).radius(3).fill(ConnectionColors.edge(p.color())))
-          .child(Icon.icon(Logos.plain(p.provider()), Icon.Variant.MUTED))
-          .child(Tooltip.whenShortened(
-              label(Label.Variant.STRONG, State.name(p)).ellipsis().minSize(0, 0), State.name(p)));
-      El launcher = Card.pressable(
-          chip,
-          "Open console on " + State.name(p),
-          false,
-          free ? () -> s.openConsole(p.id(), group) : null);
-      // A long name shortens rather than running past a narrow launchpad.
-      launcher.style().maxWidth = Len.percent(1);
-      chips.child(launcher);
-    }
-    return col()
-        .wFull()
-        .align(Style.Align.CENTER)
-        .gap(t.space().s())
-        .child(label(Label.Variant.SMALL, "Quick console"))
-        .child(chips);
-  }
-
-  private static El welcomeAction(
-      Theme t, Symbol symbol, String title, String description, Key shortcut, Runnable action) {
-    El top = row()
-        .wFull()
-        .align(Style.Align.CENTER)
-        .gap(t.space().s())
-        .child(Icon.icon(symbol, Icon.Variant.MUTED))
-        .child(label(Label.Variant.STRONG, title).grow(1))
-        .child(shortcut == null ? null : Kbd.kbd(shortcut));
-    El card = col()
-        .grow(1)
-        .basis(WELCOME_CARD)
-        .padding(t.space().l())
-        .gap(t.space().s())
-        .radius(t.radius().medium())
-        .fill(t.surface().band())
-        .border(t.size().stroke(), t.border().subtle())
-        .motion(t.motion().feedback(), false)
-        .child(top)
-        .child(label(Label.Variant.SMALL, description).wrapText());
-    return Card.pressable(card, title, false, action);
-  }
-
   /** What a window of tabs is called: its active tab's title. */
   static String title(State s, Tab tab) {
-    return switch (tab) {
-      case null -> HooriDb.NAME;
-      case TableTab x -> s.title(x);
-      case ConsoleTab x -> s.title(x);
-      case MonitorTab x -> s.title(x);
-      case ViewTab x -> s.title(x);
-      case TransferTab x -> s.title(x);
-      case SyncTab x -> s.title(x);
-      case RoutineTab x -> s.title(x);
-      case FindTab x -> s.title(x);
-      case TypesTab x -> s.title(x);
-      case DiagramTab x -> x.tabTitle(s);
-      case NullabilityTab x -> x.tabTitle(s);
-      case AgentsTab x -> x.tabTitle(s);
-    };
-  }
-
-  /**
-   * A tab's tooltip: its connection's name, which alone of the connection it shows, and where in it
-   * the tab is, the names joined by dots; either alone where the other is not known, as for a
-   * connection that is gone; null for neither.
-   */
-  private static String tip(State s, UUID id, String... names) {
-    var profile = s.profile(id);
-    var where = Arrays.stream(names).filter(x -> !x.isEmpty()).collect(Collectors.joining("."));
-    var tip = Stream.of(profile == null ? "" : State.name(profile), where)
-        .filter(x -> !x.isEmpty())
-        .collect(Collectors.joining(" · "));
-    return tip.isEmpty() ? null : tip;
+    return tab == null ? HooriDb.NAME : tab.tabTitle(s);
   }
 
   /** The window of tabs torn off: its title bar over its tabs, whose status lines they show. */
@@ -758,306 +378,6 @@ final class Frame {
     return group.window() == null ? s.app : (App<State>) group.window().app();
   }
 
-  /**
-   * The workspace: waiting while it loads, then a tree of its folders and connections, or the
-   * empty state while it holds none.
-   *
-   * @param modal whether a dialog is open in the main window, which the notices' buttons wait for
-   */
-  private static El catalog(State s, boolean modal) {
-    Theme t = Theme.CURRENT.get();
-    Runnable create = s.canChange() ? s::newConnection : null;
-    var c = s.catalog;
-    El problem = problem(s);
-    El body;
-    if (!s.loaded) {
-      body = col()
-          .role("status")
-          .label("Loading connections")
-          .grow(1)
-          .center()
-          .gap(t.space().m())
-          .child(Progress.spinner())
-          .child(label(Label.Variant.MUTED, "Loading connections…"));
-    } else if (!s.workspace().entries().isEmpty()) {
-      body = workspace(s);
-    } else if (s.loadError == null) {
-      body = emptyState(
-          Symbol.DATABASE,
-          "No connections yet",
-          "Connections to your databases will be listed here.",
-          button(Button.Variant.PRIMARY, Symbol.ADD, "New connection", create));
-    } else {
-      body = null;
-    }
-    El add = Menu.dropdown(
-        Button.icon(
-            Button.Variant.GHOST, Symbol.ADD, "Add", s.canChange() ? c.adding::toggle : null),
-        c.adding,
-        List.of(
-            Menu.item("New connection…", create).icon(Symbol.ADD),
-            Menu.item("New query…", s.canChange() ? s::newQuery : null).icon(Symbol.DOCUMENT),
-            Menu.item("New folder…", s.canAddFolder() ? s::newFolder : null).icon(Symbol.FOLDER)));
-    return AppShell.sidebar(
-        s.decoration(),
-        Card.toolbar(WORKSPACE, null, add),
-        problem == null ? null : col().padding(t.space().s()).child(problem),
-        s.updates.notice == null ? null : update(s, modal),
-        body);
-  }
-
-  /** The panels of the sidebar that the rail opens, by its items' order. */
-  static final int WORKSPACE_PANEL = 0;
-
-  static final int NOTICES_PANEL = 1;
-
-  /** The notices' panel, its title and the rail's item that opens it. */
-  private static final String NOTICES = "Notices";
-
-  /**
-   * The rail along the main window's left edge: Workspace and Notices, which open in the sidebar,
-   * Agents, which opens or raises the Agents tab, and the settings at its bottom. The statement
-   * log stays in the status line, which shows whether it is open.
-   */
-  private static El rail(State s, boolean modal) {
-    var notices = Rail.item(Symbol.ALERT, NOTICES);
-    if (!s.notices.isEmpty()) {
-      boolean failed = s.notices.stream().anyMatch(State.Notice::failure);
-      notices = notices.count(
-          failed ? Badge.Kind.DANGER : Badge.Kind.WARNING, Integer.toString(s.notices.size()));
-    }
-    return Rail.rail(
-            s.rail,
-            "Tool windows",
-            Side.LEFT,
-            List.of(
-                Rail.item(Symbol.DATABASE, WORKSPACE),
-                notices,
-                Rail.separator(),
-                s.agents.railAction(s, modal)),
-            List.of(Rail.action(
-                Symbol.SETTINGS,
-                "Settings",
-                modal || s.guard.exiting() ? null : () -> SettingsWindow.open(s))),
-            s.panel,
-            s::showPanel,
-            Rail.options()
-                .size(Rail.Size.REGULAR)
-                .surface(Rail.Surface.TRANSPARENT)
-                .indicator(true))
-        .key("rail");
-  }
-
-  /**
-   * The tabs, beside the sidebar's open panel, or with the sidebar collapsed while none is, at its
-   * width, which its divider brings back by a double press or a drag.
-   */
-  private static El sidebar(State s, boolean modal, El tabs) {
-    // Only the panel shown is built.
-    El panel = switch (s.panel) {
-      case WORKSPACE_PANEL -> catalog(s, modal).key("catalog").label("Catalog");
-      case NOTICES_PANEL -> noticesPanel(s);
-      default -> null;
-    };
-    return Split.cards(
-        Split.Direction.ROW,
-        panel == null ? s.sidebar.collapse(Split.Part.FIRST) : s.sidebar,
-        State.DEFAULT_SIDEBAR.collapse(Split.Part.FIRST),
-        s::moveSidebar,
-        // A collapsed pane leaves the tree: nothing of it is built.
-        panel == null ? col().label("Sidebar") : panel,
-        160,
-        tabs,
-        320);
-  }
-
-  /** The notices of what finishing something on a console's session did, or that there are none. */
-  private static El noticesPanel(State s) {
-    return AppShell.sidebar(
-            s.decoration(),
-            Card.toolbar(NOTICES, null),
-            s.notices.isEmpty()
-                ? emptyState(
-                    Symbol.ALERT,
-                    "No notices",
-                    "What finishing a console's work reports, as a failed commit, shows here.",
-                    null)
-                : notices(s))
-        .key("notices-panel")
-        .label(NOTICES);
-  }
-
-  /** Why the workspace could not be read or saved, or null. */
-  private static El problem(State s) {
-    if (s.loadError != null) {
-      // A file that could not be read for another reason is still there: nothing may replace it.
-      return Callout.callout(
-          Callout.Kind.DANGER,
-          "Connections could not be read",
-          s.loadError,
-          s.canChange() ? new El[0] : new El[] {tryAgain(s::reload)});
-    }
-    if (s.saveError != null) {
-      return Callout.callout(
-          Callout.Kind.DANGER, "Connections could not be saved", s.saveError, tryAgain(s::persist));
-    }
-    return null;
-  }
-
-  /** The tree of folders and connections, with its menu, and what the catalog says below it. */
-  private static El workspace(State s) {
-    Theme t = Theme.CURRENT.get();
-    var c = s.catalog;
-    El tree = Tree.tree(
-            new CatalogModel(t, s),
-            new Tree.Options<Node>()
-                .open(
-                    node -> node instanceof Node.Folder f
-                        ? s.folderOpen(f.id())
-                        : c.open.contains(node),
-                    (node, open) -> c.toggle(s, node, open))
-                .select(s.selected, node -> {
-                  c.clearSearch();
-                  s.selected = node;
-                })
-                .onActivate(node -> c.activate(s, node))
-                // A table opens its tab: reading its columns and keys would hold its first rows.
-                .toggleOnDoublePress(node -> !(node instanceof Node.OfTable))
-                .drag(
-                    c.dragging,
-                    CatalogTree::canDrag,
-                    move -> CatalogTree.canDrop(s, move),
-                    move -> CatalogTree.dropped(s, move)))
-        .key("connections")
-        .label(WORKSPACE);
-    // Keep text input active while the tree has focus. On X11, turning it on at the first key
-    // can lose that character.
-    tree.onText(input -> c.type(s, input, tree.onTypeAhead())).onFocusIn(c::clearSearch);
-    // Shift+Enter on a view opens its definition, as Enter opens its rows.
-    tree.onKeyFirst(k -> {
-      if (k.name().equals("Escape")) {
-        c.clearSearch();
-      }
-      if (k.name().equals("Enter")
-          && k.modifiers() == Key.SHIFT
-          && s.selected instanceof Node.OfTable(var id, var table)
-          && table.kind().isView()) {
-        s.openView(id, table);
-        return true;
-      }
-      return false;
-    });
-    // Its items only while it is open: Move to walks the workspace for each folder.
-    var items = c.menu.isOpen() ? c.items(s, s.selected) : List.<Menu.Item>of();
-    El body = Card.inset(Menu.contextMenu(tree, c.menu, items));
-    El callout = c.callout(s);
-    if (callout == null) {
-      return body;
-    }
-    return col()
-        .grow(1)
-        .child(body)
-        .child(col().padding(0, t.space().s(), t.space().s(), t.space().s()).child(callout));
-  }
-
-  /**
-   * The notices of what finishing something on a console's session did, the newest first, each
-   * until dismissed: a failure as a danger, a warning as such. They scroll in a region of bounded
-   * height above the tree, with Dismiss all where there are several.
-   */
-  private static El notices(State s) {
-    Theme t = Theme.CURRENT.get();
-    int shown = s.notices.getLast().number(); // the newest this view shows
-    var list = col().gap(t.space().s()).key("notices").label(NOTICES);
-    for (var notice : s.notices.reversed()) {
-      list.child(Callout.callout(
-              notice.failure() ? Callout.Kind.DANGER : Callout.Kind.WARNING,
-              notice.connection() + " · " + notice.statement(),
-              Callout.options().text(notice.what()).onClose(() -> s.dismiss(notice)))
-          .key("notice-" + notice.number()));
-    }
-    return col()
-        .grow(1)
-        .minSize(0, 0)
-        .gap(t.space().s())
-        .padding(t.space().s())
-        .child(
-            s.notices.size() > 3
-                ? row()
-                    .child(button(
-                            Button.Variant.SECONDARY,
-                            "Dismiss all",
-                            // Those shown: a notice that comes before the press stays.
-                            () -> s.dismissUpTo(shown))
-                        .key("dismiss-all"))
-                : null)
-        .child(list.scroll().grow(1).minSize(0, 0));
-  }
-
-  /**
-   * The notice of updates, apart from those of the consoles' sessions: what is ready or available,
-   * or what became of the last update. Its buttons wait while a dialog is open.
-   */
-  private static El update(State s, boolean modal) {
-    Theme t = Theme.CURRENT.get();
-    var notice = s.updates.notice;
-    El act = null;
-    if (notice.act() != null) {
-      var variant = notice.primary() ? Button.Variant.PRIMARY : Button.Variant.SECONDARY;
-      act = button(variant, notice.act(), modal ? null : notice.action()).key("update-act");
-    }
-    var options = Callout.options().text(notice.text());
-    if (notice.kind() == Callout.Kind.INFO) {
-      options.variant(Callout.Variant.NEUTRAL);
-    }
-    if ("Dismiss".equals(notice.dismiss())) {
-      options.onClose(modal ? null : s.updates::dismiss);
-      if (act != null) {
-        options.actions(act);
-      }
-    } else {
-      El dismiss = button(
-              Button.Variant.SECONDARY, notice.dismiss(), modal ? null : s.updates::dismiss)
-          .key("update-dismiss");
-      options.actions(act, dismiss);
-    }
-    El callout = Callout.callout(notice.kind(), notice.title(), options).key("update");
-    var details = notice.details();
-    if (details != null) {
-      El changes = updateChanges(notice.title(), details, s.zone);
-      callout = Tooltip.tooltip(callout, () -> changes);
-    }
-    return col().padding(t.space().s()).child(callout);
-  }
-
-  /** What an offered update brings, for its notice's tooltip. */
-  private static El updateChanges(String title, Updates.Details details, ZoneId zone) {
-    Theme t = Theme.CURRENT.get();
-    var changes = details.changes();
-    var date = Format.DATE.text(LocalDate.ofInstant(details.published(), zone));
-    var header = col()
-        .gap(t.space().xs())
-        .child(label(Label.Variant.HEADING, title).wrapText())
-        .child(label(Label.Variant.SMALL, details.version() + " · " + date).wrapText());
-    El body = col().w(t.size().tooltip()).gap(t.space().s()).child(header);
-    if (details.highlights() != null) {
-      body.child(Markdown.fragment(details.highlights(), Markdown.options()));
-      int more = changes.count() - changes.highlights().size();
-      if (more > 0) {
-        body.child(label(
-                Label.Variant.NORMAL,
-                "Plus " + more + (more == 1 ? " more change." : " more changes."))
-            .wrapText());
-      }
-    }
-    String counts = changes.count()
-        + (changes.count() == 1 ? " change" : " changes")
-        + " from "
-        + changes.contributors()
-        + (changes.contributors() == 1 ? " contributor" : " contributors");
-    return body.child(label(Label.Variant.MUTED, counts).wrapText());
-  }
-
   /** The download of an update, busy while it runs; null while none does. */
   private static El downloading(State s) {
     return s.updates.downloading == null
@@ -1067,10 +387,6 @@ final class Frame {
                 "Downloading HooriDB " + s.updates.downloading.version() + "…",
                 null)
             .key("downloading");
-  }
-
-  private static El tryAgain(Runnable action) {
-    return button(Button.Variant.SECONDARY, "Try again", action);
   }
 
   private static El deleteDialog(State s) {
@@ -1145,92 +461,18 @@ final class Frame {
    * @param modal whether a dialog is open in the main window
    */
   private static El uncommitted(State s, boolean modal) {
-    var tabs = s.guarded(null).stream().filter(t -> t.atStake(Guard.Scope.BOTH)).toList();
-    if (tabs.isEmpty()) {
+    var pending = Uncommitted.of(s);
+    if (pending == null) {
       return null;
     }
-    int consoles = 0;
-    int tables = 0;
-    int routines = 0;
-    int views = 0;
-    int copies = 0;
-    boolean run = false;
-    int agentTx = 0;
-    for (var tab : tabs) {
-      switch (tab) {
-        case ConsoleTab _ -> consoles++;
-        case TableTab _ -> tables++;
-        case RoutineTab _ -> routines++;
-        case ViewTab _ -> views++;
-        case TransferTab _ -> copies++;
-        case FileRunDialog _ -> run = true;
-        case Agents a -> agentTx = a.openTransactionCount();
-      }
-    }
-    var first = tabs.getFirst();
+    var first = pending.first();
     boolean asking = modal || asks(s, first.group(s));
     return StatusBar.item(
             Badge.Kind.WARNING,
             Symbol.LOCK_OPEN,
-            uncommitted(consoles, tables, routines, views, copies, run, agentTx),
+            pending.text(),
             asking ? null : () -> first.show(s))
         .key("uncommitted");
-  }
-
-  /**
-   * What the consoles, tables, routines, views, copies of tables, a file's run and agent
-   * transactions that may hold uncommitted work, or run, say.
-   */
-  private static String uncommitted(
-      int consoles, int tables, int routines, int views, int copies, boolean run, int agentTx) {
-    int n = consoles + tables + routines + views + copies;
-    if (n == 0 && !run && agentTx > 0) {
-      return agentTx == 1
-          ? "1 agent transaction may hold uncommitted work"
-          : agentTx + " agent transactions may hold uncommitted work";
-    }
-    if (n == 0 && agentTx == 0) {
-      return "A file that runs in one transaction holds uncommitted work";
-    }
-    var alike = run || agentTx > 0 ? null : alike(n, consoles, tables, routines, views, copies);
-    return alike != null ? alike : mixed(n, run, agentTx);
-  }
-
-  // What tabs of several kinds, a file's run and agent transactions at stake say together.
-  private static String mixed(int n, boolean run, int agentTx) {
-    var parts = new ArrayList<String>(3);
-    if (n > 0) {
-      parts.add(n + (n == 1 ? " tab" : " tabs"));
-    }
-    if (run) {
-      parts.add("a file's run");
-    }
-    if (agentTx > 0) {
-      parts.add(agentTx == 1 ? "1 agent transaction" : agentTx + " agent transactions");
-    }
-    return String.join(" and ", parts) + " may hold uncommitted work";
-  }
-
-  // What the n tabs at stake say where all of them are of one kind; null where they are not.
-  private static String alike(
-      int n, int consoles, int tables, int routines, int views, int copies) {
-    if (n == consoles) {
-      return consoles + (consoles == 1 ? " console may" : " consoles may")
-          + " hold uncommitted work";
-    }
-    if (n == tables) {
-      return tables + (tables == 1 ? " table has" : " tables have") + " uncommitted changes";
-    }
-    if (n == routines) {
-      return routines + (routines == 1 ? " routine has" : " routines have") + " unsaved edits";
-    }
-    if (n == views) {
-      return views + (views == 1 ? " view has" : " views have") + " edits not saved";
-    }
-    if (n == copies) {
-      return copies == 1 ? "A copy of tables runs" : copies + " copies of tables run";
-    }
-    return null;
   }
 
   /** The version that runs, its authors, license and website. */
@@ -1266,189 +508,10 @@ final class Frame {
         "About " + HooriDb.NAME, content, List.of(ok), close, Dialog.options().defaultButton(ok));
   }
 
-  /**
-   * Find: opens the search of the scope these tabs know, else asks the palette for one where a
-   * connection has its databases read; null where neither can be.
-   */
-  private static Runnable findIn(State s, TabGroups.Group<Tab> group, boolean modal) {
-    var scope = s.findScope(group);
-    if (scope.isPresent()) {
-      return () -> s.openFind(scope.get().id(), scope.get().scope(), group);
-    }
-    return !modal && FindIn.any(s) ? () -> FindIn.ask(s, group) : null;
-  }
-
-  /**
-   * Only what does something today: a new connection, a console, the drivers, the settings, the
-   * tabs of the window, quitting, the palette, where the focus goes, and About. They are the
-   * commands of the palette too, and their keys act in the window of these tabs, with or without
-   * its bar.
-   *
-   * @param modal whether a dialog is open, which the palette waits for
-   */
+  /** The menu bar, palette and keyboard shortcuts draw from the same commands in each window. */
   static List<Menu.Item> menus(State s, TabGroups.Group<Tab> group, boolean modal) {
-    var palette = s.palette(group);
-    var console = s.consoleFor(group);
-    var copied = s.transferFor(group);
-    Runnable find = findIn(s, group, modal);
-    var exported = s.exportFor(group);
-    var viewed = s.viewFor(group);
-    var typed = s.typesFor(group);
-    var diagram = DiagramTab.targetFor(s, group);
-    var nullability = NullabilityTab.targetFor(s, group);
-    var compare = modal ? null : s.compareFor(group);
-    // What opens a dialog of the main window waits for the one open there, from every window.
-    boolean free = !mainDialog(s);
-    var export = s.dataExportFor(group);
-    var into = s.importFor(group);
-    Runnable close = group.activeTab() == null ? null : () -> s.closeTab(group);
-    boolean several = group.tabs().size() > 1;
-    boolean tree = s.inMain(group) && s.loaded && !s.workspace().entries().isEmpty();
-    return List.of(
-        Menu.submenu(
-            "File",
-            List.of(
-                Menu.item(
-                        "New connection…",
-                        free && s.canChange() ? inMain(s, s::newConnection) : null)
-                    .icon(Symbol.ADD),
-                Menu.item("New query…", free && s.canChange() ? inMain(s, s::newQuery) : null)
-                    .icon(Symbol.DOCUMENT),
-                Menu.item("New folder…", free && s.canAddFolder() ? inMain(s, s::newFolder) : null)
-                    .icon(Symbol.FOLDER),
-                Menu.item(
-                        "New console", console == null ? null : () -> s.openConsole(console, group))
-                    .icon(Symbol.CODE)
-                    .shortcut(Key.CONTROL, "N"),
-                Menu.item(
-                        "Server monitor",
-                        console == null || !s.canMonitor(console)
-                            ? null
-                            : () -> s.openMonitor(console, group))
-                    .icon(Symbol.SERVER),
-                Menu.item(CatalogTree.EXPORT, free && export != null ? inMain(s, export) : null)
-                    .icon(Symbol.ARROW_EXPORT_LTR),
-                Menu.item(CatalogTree.IMPORT, free && into != null ? inMain(s, into) : null)
-                    .icon(Symbol.ARROW_IMPORT),
-                Menu.item(
-                        "Copy tables…",
-                        copied == null
-                            ? null
-                            : () -> s.openTransfer(copied.id(), copied.container(), group))
-                    .icon(Symbol.COPY),
-                Menu.item(
-                        SyncTab.COMPARE_DATA,
-                        compare == null
-                            ? null
-                            : () -> s.openSync(compare.id(), compare.table(), group))
-                    .icon(Symbol.ARROW_SYNC),
-                Menu.item(
-                        "Run SQL file…",
-                        free && console != null && s.canRunFile(console)
-                            ? inMain(s, () -> s.openFileRun(console, ""))
-                            : null)
-                    .icon(Symbol.DOCUMENT),
-                Menu.item("Find…", find).icon(Symbol.SEARCH).shortcut(Key.CONTROL | Key.SHIFT, "F"),
-                Menu.item(
-                        "Export to SQL…",
-                        free && exported != null
-                            ? inMain(s, () -> s.openExport(exported.id(), exported.container()))
-                            : null)
-                    .icon(Symbol.ARROW_EXPORT_LTR),
-                Menu.item(
-                        "New view…",
-                        exported != null && !s.readOnly(exported.id())
-                            ? inMain(s, () -> s.newView(exported.id(), exported.container()))
-                            : null)
-                    .icon(Symbol.EYE),
-                Menu.item(
-                        TypesTab.TITLE,
-                        typed == null
-                            ? null
-                            : () ->
-                                s.openTypes(typed.id(), typed.container(), typed.table(), group))
-                    .icon(Symbol.BRACES),
-                Menu.item(
-                        DiagramTab.TITLE,
-                        diagram == null ? null : () -> DiagramTab.open(s, diagram, group))
-                    .icon(Symbol.SHAPES),
-                Menu.item(
-                        NullabilityTab.TITLE,
-                        nullability == null
-                            ? null
-                            : () -> NullabilityTab.open(s, nullability, group))
-                    .icon(Symbol.CHECKMARK_CIRCLE),
-                Menu.item(
-                        "View definition",
-                        viewed == null
-                            ? null
-                            : () ->
-                                s.openView(viewed.id(), viewed.view(), group, ViewTab.Then.NOTHING))
-                    .icon(Symbol.CODE),
-                Menu.item(
-                        "History…",
-                        !modal && group.activeTab() instanceof ConsoleTab c && c.id != null
-                            ? c::openHistory
-                            : null)
-                    .icon(Symbol.HISTORY),
-                Menu.item("Settings…", s.guard.exiting() ? null : () -> SettingsWindow.open(s))
-                    .icon(Symbol.SETTINGS)
-                    .shortcut(Key.CONTROL, ","),
-                Menu.separator(),
-                Menu.item("Close tab", close).icon(Symbol.DISMISS).shortcut(Key.CONTROL, "W"),
-                Menu.separator(),
-                Menu.item("Exit", s::quit))),
-        ConsoleView.editMenu(app(s, group), group.activeTab(), modal),
-        Menu.submenu(
-            "View",
-            List.of(
-                Menu.item("Command palette…", modal ? null : palette::open)
-                    .icon(Symbol.SEARCH)
-                    .shortcut(Key.CONTROL | Key.SHIFT, "P"),
-                Menu.item("Statement log", inMain(s, () -> s.statements.panel.toggle(s)))
-                    .icon(Symbol.TEXT_BULLET_LIST_LTR)
-                    .checked(s.statements.panel.open()))),
-        ConsoleView.queryMenu(s, group.activeTab(), modal),
-        Menu.submenu(
-            "Go",
-            List.of(
-                Menu.item("Go to table…", modal ? null : () -> palette.open(GoTo.PREFIX))
-                    .icon(Symbol.TABLE)
-                    .shortcut(Key.CONTROL, "P"),
-                Menu.separator(),
-                // The kit's tabs take these keys first; Page Down shows, as it says the direction.
-                Menu.item("Next tab", several ? () -> s.nextTab(group, 1) : null)
-                    .shortcut(Key.CONTROL, "PageDown")
-                    .alsoShortcut(Key.CONTROL, "Tab"),
-                Menu.item("Previous tab", several ? () -> s.nextTab(group, -1) : null)
-                    .shortcut(Key.CONTROL, "PageUp")
-                    .alsoShortcut(Key.CONTROL | Key.SHIFT, "Tab"),
-                Menu.separator(),
-                Menu.item(WORKSPACE, tree ? () -> focusTree(s) : null).shortcut(Key.CONTROL, "0"),
-                Menu.item("Tab content", close == null ? null : () -> focusContent(s, group))
-                    .shortcut(Key.CONTROL, "1"))),
-        Menu.submenu(
-            "Help",
-            List.of(
-                Menu.item(
-                    "Restart to update",
-                    free && s.updates.ready != null && !s.guard.exiting()
-                        ? s::restartToUpdate
-                        : null),
-                Menu.separator(),
-                Menu.item(
-                    "About HooriDB", free ? inMain(s, () -> s.dialogs.about = true) : null))));
-  }
-
-  /** Opens a dialog of the main window and brings that window forward, as it may lie behind. */
-  private static Runnable inMain(State s, Runnable open) {
-    return () -> {
-      open.run();
-      var window = s.app.windows().of(s.app);
-      if (window != null) {
-        window.raise();
-      }
-    };
+    var menus = new WindowMenus(s, group, modal, !mainDialog(s));
+    return menus.items(app(s, group), () -> focusTree(s), () -> focusContent(s, group));
   }
 
   /**
@@ -1461,9 +524,9 @@ final class Frame {
 
   /** Gives the focus to the tree of the workspace. */
   private static void focusTree(State s) {
-    if (s.panel != WORKSPACE_PANEL) {
+    if (s.panel != State.WORKSPACE_PANEL) {
       // The tree is built only while Workspace is open: open it, and focus it once it is built.
-      s.panel = WORKSPACE_PANEL;
+      s.panel = State.WORKSPACE_PANEL;
       s.app.invalidate();
       s.app.after(0, () -> focusTree(s));
       return;
@@ -1473,29 +536,11 @@ final class Frame {
 
   /** What a tab's menu has besides the kit's: Reveal in Workspace, where the tree shows the tab. */
   static List<Menu.Item> tabMenu(State s, Tab tab) {
-    var node = shown(tab);
+    var node = WindowTabs.shown(tab);
     return node == null
         ? List.of()
-        : List.of(
-            Menu.item("Reveal in " + WORKSPACE, () -> reveal(s, node)).icon(Symbol.PANEL_LEFT));
-  }
-
-  // The tree's node of what the tab shows: its query, diagram, table or view, else its connection.
-  private static Node shown(Tab tab) {
-    if (tab instanceof ConsoleTab console && console.queryId != null) {
-      return new Node.Query(console.queryId);
-    }
-    if (tab.diagramId() != null) {
-      return new Node.Diagram(tab.diagramId());
-    }
-    if (tab instanceof TableTab table) {
-      return new Node.OfTable(table.id, table.table);
-    }
-    if (tab instanceof ViewTab view && view.view != null) {
-      return new Node.OfTable(view.id, view.view);
-    }
-    var id = Tab.connectionOf(tab);
-    return id == null ? null : new Node.Connection(id);
+        : List.of(Menu.item("Reveal in " + Sidebar.WORKSPACE, () -> reveal(s, node))
+            .icon(Symbol.PANEL_LEFT));
   }
 
   // Selects the node in the main window's tree, opening what holds it, and focuses the tree; a
@@ -1508,10 +553,7 @@ final class Frame {
       s.revealParents(at.id());
       s.selected = at;
     }
-    var window = s.app.windows().of(s.app);
-    if (window != null) {
-      window.raise();
-    }
+    s.raise(s.tabs.main().active());
     focusTree(s);
   }
 

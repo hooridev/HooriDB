@@ -25,6 +25,7 @@ import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Workspace;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -122,14 +123,6 @@ class PaletteTest {
             // The rows that fit: the rest of File's, View's, Go's and Help's come after.
             "File: Export to SQL…")),
         all.toString());
-    for (var removed : List.of(
-        "View: System theme",
-        "View: Light theme",
-        "View: Dark theme",
-        "Help: Stable updates",
-        "Help: Nightly updates")) {
-      assertFalse(all.contains(removed), all.toString());
-    }
     // Disabled in the menu, disabled here: no tab is open, nothing is selected for a console, and
     // no connection is open to find in.
     assertTrue(line(open, "label=\"File: New console\"").contains("disabled"), open);
@@ -137,54 +130,38 @@ class PaletteTest {
     assertTrue(line(open, "label=\"File: Run SQL file…\"").contains("disabled"), open);
     assertTrue(line(open, "label=\"File: Find…\"").contains("disabled"), open);
     assertTrue(line(open, "label=\"File: Export to SQL…\"").contains("disabled"), open);
-    c.run(
-        app,
-        "type \"theme\"\nframe\nsnap no-theme\n"
-            + "key A control\ntype \"updates\"\nframe\nsnap no-updates\n"
-            + "key A control\ntype \"go to table\"\nframe\nsnap go\n"
-            + "key A control\ntype \"command pal\"\nframe\nsnap palette-row\n"
-            + "key A control\ntype \"close tab\"\nframe\nsnap close-row\n"
-            + "key A control\ntype \"settings\"\nframe\nsnap settings-row\n"
-            + "key A control\ntype \"new view\"\nframe\nsnap new-view-row\n"
-            + "key A control\ntype \"view definition\"\nframe\nsnap definition-row\n"
-            + "key A control\ntype \"statement l\"\nframe\nsnap log\nkey Enter\n" + SHOWN
-            + "snap ran\n");
-    assertTrue(option(c.tree("go"), "Go: Go to table…").contains("\"Ctrl+P\""), c.tree("go"));
-    assertTrue(
-        option(c.tree("palette-row"), "View: Command palette…").contains("\"Ctrl+Shift+P\""),
-        c.tree("palette-row"));
-    assertTrue(
-        option(c.tree("settings-row"), "File: Settings…").contains("\"Ctrl+,\""),
-        c.tree("settings-row"));
-    // Disabled in the menu, disabled here: no tab is open, and nothing is selected.
-    assertTrue(
-        line(c.tree("new-view-row"), "label=\"File: New view…\"").contains("disabled"),
-        c.tree("new-view-row"));
-    assertTrue(
-        line(c.tree("definition-row"), "label=\"File: View definition\"").contains("disabled"),
-        c.tree("definition-row"));
-    assertTrue(
-        line(c.tree("close-row"), "label=\"File: Close tab\"").contains("disabled"),
-        c.tree("close-row"));
-    assertFalse(
-        line(c.tree("log"), "label=\"View: Statement log\"").contains("disabled"), c.tree("log"));
-    assertEquals(List.of(), options(c.tree("no-theme")), c.tree("no-theme"));
-    assertEquals(List.of(), options(c.tree("no-updates")), c.tree("no-updates"));
+    // Search the full command list, including commands outside the first visible page.
+    assertEquals(List.of(), options(search(app, "theme")));
+    assertEquals(List.of(), options(search(app, "updates")));
+    var go = search(app, "go to table");
+    assertTrue(option(go, "Go: Go to table…").contains("\"Ctrl+P\""), go);
+    var palette = search(app, "command pal");
+    assertTrue(option(palette, "View: Command palette…").contains("\"Ctrl+Shift+P\""), palette);
+    var settings = search(app, "settings");
+    assertTrue(option(settings, "File: Settings…").contains("\"Ctrl+,\""), settings);
+
+    for (var command : List.of("New view…", "View definition", "Close tab")) {
+      var result = search(app, command.replace("…", ""));
+      assertTrue(line(result, "label=\"File: " + command + "\"").contains("disabled"), result);
+    }
+    var log = search(app, "statement l");
+    assertFalse(line(log, "label=\"View: Statement log\"").contains("disabled"), log);
+    var ran = c.view(app, "key Enter\n" + SHOWN);
     assertTrue(app.state().statements.panel.open());
-    assertFalse(c.tree("ran").contains("label=\"Command palette\""), c.tree("ran"));
+    assertFalse(ran.contains("label=\"Command palette\""), ran);
+  }
+
+  private String search(App<State> app, String words) throws IOException {
+    return c.view(app, "key A control\ntype \"" + words + "\"\nframe\n");
   }
 
   @Test
   void theViewMenuOpensThePaletteAndShowsItsKeys() throws Exception {
     var app = c.app(SHOP);
-    c.run(
+    var go = c.view(
         app,
         START + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Go\"\n"
-            + SHOWN + "snap go\n"
-            + "press role=menuitem label=\"View\"\n"
-            + SHOWN
-            + "press role=menuitem label=\"Command palette…\"\n" + SHOWN + "snap palette\n");
-    var go = c.tree("go");
+            + SHOWN);
     assertTrue(line(go, "role=menuitem label=\"Next tab\"").contains("disabled"), go);
     // Of its two keys, the first shows, in the platform's words: "Ctrl+PgDn" on Windows.
     var next = TreeText.after(go, "role=menuitem label=\"Next tab\"");
@@ -192,7 +169,10 @@ class PaletteTest {
     var pageDown = Menu.shortcutText(new Key("PageDown", Key.CONTROL, false));
     assertTrue(next.contains("\"" + pageDown + "\"") && !next.contains("Ctrl+Tab"), next);
     assertTrue(TreeText.after(go, "role=menuitem label=\"Workspace\"").contains("\"Ctrl+0\""), go);
-    var palette = c.tree("palette");
+    var palette = c.view(
+        app,
+        "press role=menuitem label=\"View\"\n" + SHOWN
+            + "press role=menuitem label=\"Command palette…\"\n" + SHOWN);
     assertTrue(line(palette, "role=dialog").contains("label=\"Command palette\""), palette);
     assertTrue(line(palette, "role=textbox").contains("focused"), palette);
   }

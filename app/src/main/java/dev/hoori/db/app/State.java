@@ -59,6 +59,11 @@ final class State {
   // How long a change of the keyring may keep its dialog waiting before Cancel gives it up.
   static final double KEYRING_SECONDS = 5;
 
+  /** The panels of the sidebar that the rail opens, by its items' order. */
+  static final int WORKSPACE_PANEL = 0;
+
+  static final int NOTICES_PANEL = 1;
+
   App<State> app; // runs the clock and the windows, and says whether the window is maximized
   Settings settings = Settings.DEFAULT;
   Window.Progress taskbar = Window.Progress.NONE; // what the main window's taskbar button shows
@@ -69,8 +74,8 @@ final class State {
   Split.Position sidebar = DEFAULT_SIDEBAR;
   final Menu.State mainMenu = new Menu.State(); // the title bar's main menu
   final Rail.State rail = new Rail.State(); // the main window's tool windows
-  int panel = Frame.WORKSPACE_PANEL; // the sidebar's open panel, -1 for none
-  private int closedPanel = Frame.WORKSPACE_PANEL; // the one the sidebar's divider brings back
+  int panel = WORKSPACE_PANEL; // the sidebar's open panel, -1 for none
+  private int closedPanel = WORKSPACE_PANEL; // the one the sidebar's divider brings back
   final Menu.State connectionMenu = new Menu.State(); // the title bar's switcher
   // The tabs of every window: the first window's, and those torn off into windows of their own.
   final TabGroups<Tab> tabs = new TabGroups<Tab>(List.of(), this::openWindow)
@@ -1744,16 +1749,6 @@ final class State {
     return tabsOf(ViewTab.class, id);
   }
 
-  /** A view tab's title: the view's name, with its schema or database where another has it. */
-  String title(ViewTab tab) {
-    var title = tab.title();
-    if (tab.creating()) {
-      return title;
-    }
-    boolean ambiguous = views(null).stream().anyMatch(x -> x != tab && x.title().equals(title));
-    return ambiguous ? tab.container.name() + "." + title : title;
-  }
-
   /**
    * Opens Copy tables of the connection's database or schema, or of the connection where the
    * container is null, in the window of these tabs, on sessions of its own; not for a server of
@@ -1804,12 +1799,6 @@ final class State {
   /** The tabs that copy tables, in every window, from or into the connection, or all for null. */
   List<TransferTab> transfers(UUID id) {
     return tabsOf(TransferTab.class, id);
-  }
-
-  /** A copy of tables' title: its source connection's name. */
-  String title(TransferTab tab) {
-    var profile = profile(tab.connectionId());
-    return (profile == null ? "" : name(profile) + ": ") + "Copy tables";
   }
 
   /**
@@ -2376,81 +2365,6 @@ final class State {
         t.connectedManaged(this);
       }
     });
-  }
-
-  /**
-   * A tab's title: the table's name, with as much of where it lives as tells it apart from the
-   * other open tables of the same name.
-   */
-  String title(TableTab tab) {
-    var others = tables(null).stream()
-        .filter(x -> x != tab && x.table.name().equals(tab.table.name()))
-        .toList();
-    if (others.isEmpty()) {
-      return tab.table.name();
-    }
-    if (others.stream().noneMatch(x -> x.path().equals(tab.path()))) {
-      return tab.path();
-    }
-    var profile = profile(tab.id);
-    return (profile == null ? "" : name(profile) + ": ") + tab.path();
-  }
-
-  /** A comparison's title: its source table's name. */
-  String title(SyncTab tab) {
-    return "Compare " + tab.table.name();
-  }
-
-  /**
-   * A routine tab's title: its routine's name and types, with its schema or database where another
-   * routine tab has the same.
-   */
-  String title(RoutineTab tab) {
-    var same = routines(null).stream()
-        .filter(x -> x != tab && x.name().equals(tab.name()))
-        .toList();
-    return same.isEmpty() ? tab.name() : tab.path() + "." + tab.name();
-  }
-
-  /** A search's title: its connection's name and the schema or database it searches. */
-  String title(FindTab tab) {
-    var profile = profile(tab.id);
-    return (profile == null ? "" : name(profile) + ": ") + "Find in " + tab.place();
-  }
-
-  /** The title of generated types: its connection's name and what it declares. */
-  String title(TypesTab tab) {
-    var profile = profile(tab.id);
-    return (profile == null ? "" : name(profile) + ": ") + "Types of " + tab.place();
-  }
-
-  /** A server monitor's title: its connection's name. */
-  String title(MonitorTab tab) {
-    var profile = profile(tab.id);
-    return (profile == null ? "" : name(profile) + ": ") + "Server monitor";
-  }
-
-  /**
-   * A console's title: a workspace query's name, else its connection and its database, numbered
-   * where another console has the same.
-   */
-  String title(ConsoleTab tab) {
-    if (tab.queryId != null) {
-      var query = query(tab.queryId);
-      return query != null ? query.name() : "";
-    }
-    var profile = profile(tab.id);
-    var title = (profile == null ? "" : name(profile))
-        + (tab.database.isEmpty() ? "" : ": " + tab.database);
-    var same = new ArrayList<>(consoles(null).stream()
-        .filter(x ->
-            x.queryId == null && Objects.equals(x.id, tab.id) && x.database.equals(tab.database))
-        .toList());
-    // A tab whose window opens is in no group until it has opened, and then in the last.
-    if (!same.contains(tab)) {
-      same.add(tab);
-    }
-    return same.size() < 2 ? title : title + " (" + (same.indexOf(tab) + 1) + ")";
   }
 
   /**

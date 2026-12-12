@@ -59,12 +59,16 @@ class HooriDbTest {
     String about = app.tree().dump();
     assertTrue(about.contains("role=dialog label=\"About HooriDB\""), about);
     assertFalse(TreeText.line(about, "#version").contains("role=button"), about);
+
+    Script.run("""
+        press role=button label="Close"
+        frame
+        advance 1
+        frame
+        """, app, out);
+    assertFalse(app.tree().dump().contains("role=dialog"));
   }
 
-  /**
-   * Help, About HooriDB shows the version, here a development build, its authors, license and
-   * website, in either theme; Close and Enter close it. It waits while another dialog is open.
-   */
   @Test
   void aboutShowsTheVersionAuthorsLicenseAndWebsite(@TempDir Path out) throws IOException {
     String open = """
@@ -77,12 +81,6 @@ class HooriDbTest {
         advance 1
         frame
         press role=menuitem label="About HooriDB"
-        frame
-        advance 1
-        frame
-        """;
-    String close = """
-        press role=button label="Close"
         frame
         advance 1
         frame
@@ -100,40 +98,30 @@ class HooriDbTest {
         frame
         advance 1
         frame
-        snap busy
         """;
-    App<State> app = app(out);
-    Script.run(
-        "size 1200 760\nframe\nawait\nframe\n" + open + "snap dark\n" + close + "snap closed\n",
-        app,
-        out);
+    var app = app(out);
+    Script.run("size 1200 760\nframe\nawait\nframe\n", app, out);
     app.state().choose(app.state().settings.withLook(Settings.Look.LIGHT));
     app.invalidate();
-    Script.run(
-        "frame\n" + open + "snap light\nkey Enter\nframe\nadvance 1\nframe\nsnap entered\n"
-            + newConnection,
-        app,
-        out);
-    for (String name : new String[] {"dark", "light"}) {
-      String tree = Files.readString(out.resolve(name + ".tree.txt"));
-      assertTrue(tree.contains("role=dialog label=\"About HooriDB\""), tree);
-      assertTrue(
-          tree.contains("label=\"Version\" ") && tree.contains("value=\"Development build\""),
-          tree);
-      assertTrue(
-          tree.contains("label=\"Authors\" ") && tree.contains("value=\"HooriDB contributors\""),
-          tree);
-      assertTrue(tree.contains("label=\"License\" ") && tree.contains("value=\"MIT\""), tree);
-      assertTrue(
-          tree.contains("label=\"Website\" ") && tree.contains("value=\"https://db.hoori.dev\""),
-          tree);
-    }
-    for (String name : new String[] {"closed", "entered"}) {
-      String tree = Files.readString(out.resolve(name + ".tree.txt"));
-      assertFalse(tree.contains("role=dialog"), tree);
-    }
-    // The menus behind a dialog take no presses, so the item is looked at where they are made.
-    String busy = Files.readString(out.resolve("busy.tree.txt"));
+    Script.run("frame\n" + open, app, out);
+    var tree = app.tree().dump();
+    assertTrue(tree.contains("role=dialog label=\"About HooriDB\""), tree);
+    assertTrue(
+        tree.contains("label=\"Version\" ") && tree.contains("value=\"Development build\""), tree);
+    assertTrue(
+        tree.contains("label=\"Authors\" ") && tree.contains("value=\"HooriDB contributors\""),
+        tree);
+    assertTrue(tree.contains("label=\"License\" ") && tree.contains("value=\"MIT\""), tree);
+    assertTrue(
+        tree.contains("label=\"Website\" ") && tree.contains("value=\"https://db.hoori.dev\""),
+        tree);
+
+    Script.run("key Enter\nframe\nadvance 1\nframe\n", app, out);
+    assertFalse(app.tree().dump().contains("role=dialog"));
+    Script.run(newConnection, app, out);
+
+    // Check the menu directly while the connection dialog blocks interaction with it.
+    var busy = app.tree().dump();
     assertTrue(busy.contains("role=dialog label=\"New connection\""), busy);
     var menus = Frame.menus(app.state(), app.state().tabs.main().active(), true);
     var view = menus.get(2);

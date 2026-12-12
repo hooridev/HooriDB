@@ -509,7 +509,7 @@ final class ConsoleView {
     if (asked == null) {
       return null;
     }
-    var name = s.title(tab);
+    var name = tab.tabTitle(s);
     if (asked.scope() != Guard.Scope.TRANSACTION) {
       boolean unpinnedOnly = asked.scope() == Guard.Scope.CHANGES;
       boolean writing = tab.writingChanges(unpinnedOnly);

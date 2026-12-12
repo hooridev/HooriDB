@@ -195,6 +195,13 @@ final class RoutineTab implements Tab.Guarded {
     assist.close();
   }
 
+  @Override
+  public String tabTitle(State s) {
+    var label = name();
+    var other = s.findTab(RoutineTab.class, tab -> tab != this && tab.name().equals(label));
+    return other == null ? label : path() + "." + label;
+  }
+
   // Guarded: edits not saved, which closing the tab, Exit or deleting the connection would lose
 
   @Override

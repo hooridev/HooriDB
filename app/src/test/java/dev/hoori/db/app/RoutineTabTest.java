@@ -186,7 +186,7 @@ class RoutineTabTest {
             + OPENS + SETTLE);
     var tab = app.state().routines(null).getFirst();
     assertEquals(ADD, tab.routine);
-    assertEquals("add(integer, integer)", app.state().title(tab));
+    assertEquals("add(integer, integer)", tab.tabTitle(app.state()));
     var saved = savedTree;
     assertTrue(saved.contains("a + b + 1"), saved);
     assertFalse(saved.contains("public.theirs"), saved);
@@ -521,7 +521,7 @@ class RoutineTabTest {
         c.servers.calls.contains("define " + PG + " " + template), c.servers.calls.toString());
     var tab = app.state().routines(null).getFirst();
     assertEquals(made, tab.routine);
-    assertEquals("new_function(integer, integer)", app.state().title(tab));
+    assertEquals("new_function(integer, integer)", tab.tabTitle(app.state()));
     assertTrue(rows(savedTree).contains("        new_function(integer, integer)"));
   }
 

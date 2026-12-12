@@ -185,6 +185,11 @@ final class TransferTab implements Tab.Guarded {
     }
   }
 
+  @Override
+  public String tabTitle(State s) {
+    return withConnection(s, "Copy tables");
+  }
+
   /** Whether a copy runs, or the reads before it. */
   boolean busy() {
     return running != null || source.reading != null || target.reading != null;
@@ -731,7 +736,7 @@ final class TransferTab implements Tab.Guarded {
     var content = col()
         .w(ConnectionDialog.width())
         .gap(t.space().m())
-        .child(label(s.title(this) + " is copying tables. Stop the copy before " + asked.what()
+        .child(label(tabTitle(s) + " is copying tables. Stop the copy before " + asked.what()
                 + "? What it wrote and did not commit is rolled back.")
             .wrapText())
         .child(
