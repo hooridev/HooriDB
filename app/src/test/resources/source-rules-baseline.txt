@@ -124,7 +124,6 @@ S7467 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.fill
 S7467 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.password
 S7467 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.giveUp
 S7467 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.want
-S7467 app/src/main/java/dev/hoori/db/app/HistoryDialog.java#HistoryDialog.view
 S7467 app/src/main/java/dev/hoori/db/app/HooriDb.java#HooriDb.main
 S7467 app/src/main/java/dev/hoori/db/app/HooriDb.java#HooriDb.main
 S7467 app/src/main/java/dev/hoori/db/app/InstalledUpdater.java#InstalledUpdater.download

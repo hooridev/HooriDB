@@ -7,7 +7,7 @@ History keeps up to 1,000 statements per connection. It skips statements larger 
 
 <Shot
   name="history"
-  alt="The History dialog showing past statements for shop-prod with Search, Statement, Ran, Took, Outcome, Clear history, Close, and Insert"
+  alt="Query history for shop-prod with statements grouped by day on the left and the selected SQL, start time, outcome and duration on the right"
 />
 
 ## Open History
@@ -17,20 +17,26 @@ While a console tab is active, open its connection's history in either of two wa
 - Press the **History** (clock) icon in the console toolbar.
 - Choose **File > History…**.
 
-Statements appear newest first with four columns: `Statement` (the first non-blank line), `Ran`, `Took`, and `Outcome` (`Rows`, `N rows changed`, `Cancelled`, or the error message).
+The **Query history** dialog groups statements by day in your configured time zone, newest first. Each entry shows the first non-blank line, start time, outcome and duration.
 
-Select a row to read the full statement below the list. You can scroll and copy text in this read-only preview without changing the console editor.
+Select an entry to read the full statement in the preview. If the statement failed, the error appears below the code. In a tall, narrow window the preview moves below the list.
 
 ## Search and insert a statement
 
-1. Type in the **Search** box to filter statements containing that text (case-insensitive).
-2. Select a row and press **Insert**, double-click the row, or press `Enter`. You can also copy selected rows with `Ctrl+C`.
+1. Type in **Search statements** to match any part of the statement, regardless of case.
+2. Select an entry and press **Insert into editor**, double-click the entry, or press `Enter`.
 
 If you have text selected in the console editor, the inserted statement replaces the selection. Otherwise, HooriDB inserts it as a separate statement on its own line (after the statement the caret is inside, adding a semicolon to the previous statement if needed) and places the caret right after it so you can run it right away. You can undo the insert in one step.
+
+## Copy a statement or history rows
+
+Use **Copy SQL** in the preview (**Copy statement** for MongoDB) to copy the full statement without changing the editor. You can also select and copy part of the text in the read-only preview.
+
+To copy history rows, select them in the list and press `Ctrl+C` or `Ctrl+Insert`. Use `Shift` to extend the selection or `Ctrl` to toggle individual rows. Each copied row contains the first line, start time, duration and outcome, separated by tabs.
 
 ## Clear history
 
 1. Press **Clear history** in the History dialog.
-2. Press **Clear** to confirm.
+2. Press **Clear history?** to confirm.
 
 Clearing deletes all saved statements for that connection from disk. Open consoles keep their text. Deleting a connection from Workspace also removes its history.
