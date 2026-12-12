@@ -1,11 +1,7 @@
 # Findings of SourceRules that the code held when the rules came; this list only shrinks.
 S1192 core/src/main/java/dev/hoori/db/core/mcp/McpProtocol.java "Argument '"
-S1192 core/src/main/java/dev/hoori/db/core/types/CollectionSample.java " documents"
 S1845 core/src/main/java/dev/hoori/db/core/mcp/McpServer.java#McpServer credential/CREDENTIAL
 S1845 core/src/main/java/dev/hoori/db/core/nullability/MySqlFamilyNullability.java#MySqlFamilyNullability mariadb/mariaDb
-S1845 core/src/main/java/dev/hoori/db/core/types/PostgreSqlTypes.java#PostgreSqlTypes defined/DEFINED
 S7467 core/src/main/java/dev/hoori/db/core/document/Values.java#Values.found
 S7467 core/src/main/java/dev/hoori/db/core/find/DocumentFinder.java#DocumentFinder.held
 S7467 core/src/main/java/dev/hoori/db/core/find/Finder.java#Finder.candidates
-S7467 core/src/main/java/dev/hoori/db/core/types/DocumentTypes.java#DocumentTypes.Values.add
-S7467 core/src/main/java/dev/hoori/db/core/types/DocumentTypes.java#DocumentTypes.Values.add

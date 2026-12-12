@@ -61,7 +61,8 @@ public final class CollectionSample {
       DocumentSession session, Table collection, OptionalLong size, int batch)
       throws QueryException {
     if (size.isPresent() && size.getAsLong() <= 0) {
-      throw new IllegalArgumentException("A sample of " + size.getAsLong() + " documents");
+      throw new IllegalArgumentException(
+          "A sample of " + size.getAsLong() + documents(size.getAsLong()));
     }
     var estimated = estimate(session, collection);
     boolean random =
@@ -160,6 +161,10 @@ public final class CollectionSample {
     }
   }
 
+  private static String documents(long count) {
+    return count == 1 ? " document" : " documents";
+  }
+
   // What the declaration says of where its types come from.
   private String comment(long read, boolean done) {
     var format = NumberFormat.getIntegerInstance(Locale.US);
@@ -170,11 +175,9 @@ public final class CollectionSample {
           .append(format.format(read))
           .append(" of about ")
           .append(format.format(all))
-          .append(all == 1 ? " document" : " documents");
+          .append(documents(all));
     } else {
-      text.append("From ")
-          .append(format.format(read))
-          .append(read == 1 ? " document" : " documents");
+      text.append("From ").append(format.format(read)).append(documents(read));
     }
     text.append('.');
     if (types.cut()) {

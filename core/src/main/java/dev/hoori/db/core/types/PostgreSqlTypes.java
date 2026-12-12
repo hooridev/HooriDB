@@ -55,7 +55,7 @@ public final class PostgreSqlTypes extends TypesDialect {
 
   // The enumerations with their values in their order, and the domains with the type they are
   // over, each named as format_type names a column of it.
-  private static final String DEFINED = """
+  private static final String DEFINED_TYPES_QUERY = """
       SELECT pg_catalog.format_type(t.oid, NULL), t.typname, t.typtype,
         CASE WHEN t.typtype OPERATOR(pg_catalog.=) 'd'
           THEN pg_catalog.format_type(t.typbasetype, t.typtypmod) END,
@@ -177,7 +177,7 @@ public final class PostgreSqlTypes extends TypesDialect {
   private static Map<String, Defined> defined(Sql sql) throws QueryException {
     record Part(String key, String name, String kind, String base, String label) {}
     var parts = sql.rows(
-        DEFINED,
+        DEFINED_TYPES_QUERY,
         r -> new Part(
             r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5)));
     var labels = new LinkedHashMap<String, List<String>>();

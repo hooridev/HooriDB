@@ -97,7 +97,7 @@ public final class DocumentTypes {
   // The BSON types a field held, as the tree names them, such as "string | null".
   private String described(ValueType.Member member) {
     var slot = root.byName.get(member.name());
-    var names = new ArrayList<>(slot.values.kinds.keySet());
+    var names = new ArrayList<>(slot.values.kinds);
     if (slot.values.nulls) {
       names.add("null");
     }
@@ -121,14 +121,15 @@ public final class DocumentTypes {
     }
   }
 
-  // The values seen at one place: a field of objects, or the elements of arrays. Each kind of
-  // value is kept by its BSON type's name, an object's with its members, an array's with its
-  // elements.
+  // Keep the BSON names in first-seen order for both the column description and the union.
+  // Only nested objects and arrays need to accumulate additional observations.
   private static final class Values {
 
     final int depth;
     final Budget budget;
-    final Map<String, Object> kinds = new LinkedHashMap<>();
+    final LinkedHashSet<String> kinds = new LinkedHashSet<>();
+    Members members;
+    Values elements;
     boolean nulls;
 
     Values(int depth, Budget budget) {
@@ -137,19 +138,24 @@ public final class DocumentTypes {
     }
 
     void add(Object value) {
-      switch (value) {
-        case null -> nulls = true;
-        case Document d
-        when depth <= MAX_DEPTH ->
-          ((Members) kinds.computeIfAbsent(
-                  OBJECT, x -> new Members(depth + 1, MAX_MEMBERS, true, budget)))
-              .add(d);
-        case List<?> list
-        when depth <= MAX_DEPTH -> {
-          var elements = (Values) kinds.computeIfAbsent(ARRAY, x -> new Values(depth + 1, budget));
-          list.forEach(elements::add);
+      if (value == null) {
+        nulls = true;
+        return;
+      }
+      kinds.add(Bson.type(value));
+      if (depth > MAX_DEPTH) {
+        return;
+      }
+      if (value instanceof Document document) {
+        if (members == null) {
+          members = new Members(depth + 1, MAX_MEMBERS, true, budget);
         }
-        default -> kinds.putIfAbsent(Bson.type(value), null);
+        members.add(document);
+      } else if (value instanceof List<?> list) {
+        if (elements == null) {
+          elements = new Values(depth + 1, budget);
+        }
+        list.forEach(elements::add);
       }
     }
 
@@ -161,13 +167,14 @@ public final class DocumentTypes {
     /** The type of what came, without null; null alone where only null came. */
     ValueType type() {
       var types = new ArrayList<ValueType>(kinds.size());
-      for (var kind : kinds.entrySet()) {
-        types.add(
-            switch (kind.getValue()) {
-              case Members members -> members.type();
-              case Values elements -> new ValueType.ArrayOf(elements.element());
-              case null, default -> basic(kind.getKey());
-            });
+      for (var kind : kinds) {
+        if (OBJECT.equals(kind) && members != null) {
+          types.add(members.type());
+        } else if (ARRAY.equals(kind) && elements != null) {
+          types.add(new ValueType.ArrayOf(elements.element()));
+        } else {
+          types.add(basic(kind));
+        }
       }
       if (types.isEmpty()) {
         return ValueType.Basic.NULL;
