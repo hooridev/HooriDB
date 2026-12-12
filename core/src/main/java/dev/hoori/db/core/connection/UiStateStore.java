@@ -53,8 +53,7 @@ public final class UiStateStore {
    */
   public UiState load() {
     try {
-      var found = json.load(this::parse);
-      return found == null ? UiState.EMPTY : found;
+      return json.load(this::parse).orElse(UiState.EMPTY);
     } catch (IOException _) {
       return UiState.EMPTY;
     }

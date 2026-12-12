@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 
 /**
@@ -63,14 +62,9 @@ public final class DesktopEntry {
       return false;
     }
     Files.createDirectories(folder);
-    // Replaced whole, so that the menu never reads half an entry.
-    var temporary = Files.createTempFile(folder, ID + ".", ".tmp");
-    try {
-      Files.write(temporary, bytes);
-      Files.move(
-          temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-    } finally {
-      Files.deleteIfExists(temporary);
+    try (var pending = AtomicFile.beside(file)) {
+      Files.write(pending.path(), bytes);
+      pending.replace();
     }
     return true;
   }

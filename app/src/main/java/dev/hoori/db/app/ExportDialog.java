@@ -67,7 +67,7 @@ final class ExportDialog {
   // How often an export's progress reaches the view.
   private static final long TOLD_EVERY = 100_000_000; // nanoseconds
 
-  private static final String EXPORT = "Export";
+  private static final String EXPORT_LABEL = "Export";
 
   // Where an export is: Cancel wins until the file is whole, and once that replaces the chosen
   // one, nothing stops it.
@@ -303,7 +303,7 @@ final class ExportDialog {
           looking = null;
           replacing = exists ? new Replacing(named, true) : null;
         },
-        e -> {
+        _ -> {
           looking = null;
           replacing = new Replacing(named, true); // asked, as it may exist
         });
@@ -330,7 +330,7 @@ final class ExportDialog {
   // Of data alone, the tables checked that have triggers, which the server cannot keep from firing
   // for their rows, and the export refuses: none where it can.
   private List<String> triggered() {
-    if (content.structure() || provider.dialect().dump().quietsTriggers()) {
+    if (content.includesStructure() || provider.dialect().dump().quietsTriggers()) {
       return List.of();
     }
     var withTriggers = objects.stream()
@@ -348,7 +348,7 @@ final class ExportDialog {
   // Of data alone, only tables, sequences and materialized views that hold rows have any, and
   // none is checked.
   private boolean noData() {
-    return !content.structure()
+    return !content.includesStructure()
         && (objects == null
             || objects.stream().filter(l -> !unchecked.contains(l.item())).noneMatch(Listed::data));
   }
@@ -580,14 +580,14 @@ final class ExportDialog {
     }
     El export = button(
             PRIMARY,
-            EXPORT,
+            EXPORT_LABEL,
             ready() ? () -> export(s) : null,
             Button.options().state(running ? Button.State.BUSY : Button.State.READY))
         .key("export-go");
     Runnable dismiss = running ? () -> cancel(s) : () -> close(s);
     El close = button(SECONDARY, running ? "Cancel" : "Close", dismiss).key("export-close");
     return Dialog.dialog(
-            EXPORT + " " + name() + " to SQL",
+            EXPORT_LABEL + " " + name() + " to SQL",
             body,
             List.of(close, export),
             dismiss,
@@ -630,7 +630,7 @@ final class ExportDialog {
         objects(all.size()),
         tables.size(),
         tables.size() == 1 ? "table" : "tables"));
-    if (content.data() && !tables.isEmpty()) {
+    if (content.includesData() && !tables.isEmpty()) {
       long rows = 0;
       long bytes = 0;
       boolean known = true;
@@ -701,14 +701,14 @@ final class ExportDialog {
   private El optionsView(State s, float unit, boolean running) {
     Theme t = Theme.CURRENT.get();
     var what = Form.field(
-        EXPORT,
+        EXPORT_LABEL,
         Radio.radioGroup(
                 List.of(Dump.Content.values()),
                 content,
                 ExportDialog::title,
                 running ? null : v -> content = v)
             .key("export-content")
-            .label(EXPORT));
+            .label(EXPORT_LABEL));
     return col()
         .w(18 * unit)
         .gap(t.space().m())
@@ -719,8 +719,8 @@ final class ExportDialog {
 
   private El advancedOptionsView(boolean running) {
     Theme t = Theme.CURRENT.get();
-    boolean structure = content.structure();
-    boolean data = content.data();
+    boolean structure = content.includesStructure();
+    boolean data = content.includesData();
     var rows = Form.field(
         "Rows per INSERT",
         NumberField.numberField(
@@ -759,8 +759,8 @@ final class ExportDialog {
   // The options, each of them disabled where what goes has no use for it.
   private Form.Field howField(boolean running) {
     Theme t = Theme.CURRENT.get();
-    boolean structure = content.structure();
-    boolean data = content.data();
+    boolean structure = content.includesStructure();
+    boolean data = content.includesData();
     var options = new ArrayList<El>();
     options.add(Checkbox.checkbox(
             drop && structure,
@@ -832,7 +832,7 @@ final class ExportDialog {
         .filter(l -> l.item().kind() == Item.Kind.TABLE && checked.contains(l.item()))
         .toList();
     long outside = tables.stream().filter(l -> !l.consistent()).count();
-    if (content.data() && outside > 0) {
+    if (content.includesData() && outside > 0) {
       status.child(outsideView(outside));
     }
     if (!checked.isEmpty() && noData()) {
@@ -902,7 +902,7 @@ final class ExportDialog {
   private El progressView(List<Listed> tables, int checked) {
     var total = tables.stream().mapToLong(l -> l.rows().orElse(0)).sum();
     long rows = rowsBefore + atRows;
-    var counted = content.data() && total > 0;
+    var counted = content.includesData() && total > 0;
     double fraction =
         counted ? (double) rows / total : (double) objectsBefore / Math.max(1, checked);
     var what = at == null ? "Starting the snapshot" : "Exporting " + at.shown();
@@ -920,7 +920,9 @@ final class ExportDialog {
               Callout.Kind.SUCCESS,
               "Exported",
               objects(written.objects())
-                  + (exported.content().data() ? " and " + ConsoleTab.rows(written.rows()) : "")
+                  + (exported.content().includesData()
+                      ? " and " + ConsoleTab.rows(written.rows())
+                      : "")
                   + " to " + written.file() + ", " + Format.BYTES.text(written.bytes()) + ".")
           .key("export-done");
     }

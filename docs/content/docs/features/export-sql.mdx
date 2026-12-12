@@ -1,42 +1,43 @@
 ---
 title: Export to SQL
-description: Write a database or a schema to an SQL file, its structure, its data, or both, to run elsewhere.
+description: Save a PostgreSQL, MySQL or MariaDB schema or database as a SQL script and choose how to restore it.
 ---
 
-**Export to SQL** writes the objects of a PostgreSQL, MySQL or MariaDB database or schema into a file of SQL statements: its tables, views, sequences, functions, procedures and triggers, with the rows of its tables. The file runs again with [Run SQL file](/docs/features/run-sql-file), `psql` or `mysql`, on the same server or another of its kind.
+Use **Export to SQL** to recreate tables, views, sequences, functions, procedures and triggers on a compatible server. You can include table rows or export just the data. To get a CSV, TSV or JSON file, use [Export data](/docs/features/import-export).
 
 <Shot
   name="export-sql"
   alt="The Export shop.public to SQL dialog with tables, a view, a function and a procedure checked, their estimated rows and sizes, the options, and a file chosen"
 />
 
-## Open the export
+## Select objects
 
-The connection must be connected. Right-click a database or a schema in Workspace and choose **Data > Export to SQL…**, or select one and choose **File > Export to SQL…**.
+1. Connect to PostgreSQL, MySQL or MariaDB. Right-click a database or schema in Workspace and choose **Data > Export to SQL…**. You can also select it and choose **File > Export to SQL…**.
+2. Review the objects and estimated table sizes. Everything starts selected. **Filter by name** changes what you see. **All** and **None** affect the visible objects in that group. Check the selection total before you export.
+3. Choose what to include.
 
-The dialog reads what the database or schema holds and lists it by kind, every object checked, with the estimated rows and size of each table. Uncheck what not to export, or use **All** and **None**; **Filter by name** narrows the list. Below it, the dialog sums up what is checked.
+| Option                       | What the script does                                                                                                     |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| **Structure and data**       | Creates the selected objects and loads the rows.                                                                         |
+| **Structure only**           | Creates the objects without loading rows.                                                                                |
+| **Data only, of the tables** | Inserts rows into existing tables, restores sequence values and refreshes populated materialized views where applicable. |
 
-## Choose what is written
+If a MySQL or MariaDB table has triggers, loading its rows into an existing table can fire them. HooriDB asks you to include the structure or deselect that table. The export omits the original `DEFINER` of MySQL and MariaDB views so the account running the script becomes the definer.
 
-- **Structure and data**: the statements that create each object, and the rows of the tables.
-- **Structure only**: the objects without rows.
-- **Data only, of the tables**: the rows of the tables and the values of sequences.
+## Choose how the script will run
 
-Options (defaults are configured in **Settings > Import & export**):
+These options affect the destination when you run the script. You can change their defaults in **Settings > Import & export**.
 
-- **Drop each object first**: the statement that drops each object comes before the one that creates it.
-- **Create the schemas** (on MySQL and MariaDB, **Create the database**): the statements that create them come first.
-- **One transaction around the rows**: where the file is run, a failure undoes the rows it wrote.
-- **No foreign key checks** (MySQL and MariaDB): the file sets `FOREIGN_KEY_CHECKS = 0` while it runs, so rows load in any order.
-- **Advanced options → Rows per INSERT**: how many rows each `INSERT` holds.
-- **Advanced options → Indexes and foreign keys after the rows**: tables are created without them, and they are added once the rows are in, which loads faster.
+- **Drop each object first** removes existing objects before recreating them. This can delete data at the destination, even with **Structure only**.
+- **Create the schemas** adds schema creation statements. On MySQL and MariaDB the option is **Create the database**.
+- **One transaction around the rows** puts transaction statements around the data load. It cannot undo changes to nontransactional tables. If you select this option, leave **In one transaction** off in [Run SQL file](/docs/features/run-sql-file).
+- **No foreign key checks** temporarily disables foreign key checks on MySQL and MariaDB. This lets you load related tables in any order. Check that the selected rows include the referenced records.
+- Under **Advanced options**, **Rows per INSERT** sets an upper limit. Large values can mean fewer rows per statement. **Indexes and foreign keys after the rows** delays building them until the rows have loaded.
 
-On MySQL and MariaDB, a view's `DEFINER` is left out, so that the view belongs to whoever runs the file.
+## Save and restore
 
-## Export
+Press **Choose…**, pick the destination file and press **Export**. HooriDB reads the selected objects in a separate session. Transactional tables share a snapshot. For engines such as MyISAM, HooriDB warns that the rows reflect the time each table is read.
 
-Press **Choose…** to name the file, then **Export**. The dialog shows the progress by rows and can be cancelled. It reads everything in one snapshot on a session of its own that only reads, so the file shows the database as it was at the export's start, even while others change it. Tables of an engine without transactions, such as MyISAM, are read as they are when their turn comes; the dialog says so.
+HooriDB writes to a temporary file in the same folder. A failed or cancelled export leaves the destination unchanged. When the export finishes, check the object count, row count and file size.
 
-HooriDB writes the file beside the one chosen and replaces it only once the export is whole, so a failed or cancelled export leaves the chosen file as it was. When it is done, the dialog says how many objects and rows it wrote, and how large the file is.
-
-Where data only is exported, the rows of a table with triggers would fire them as the file is read; on servers that cannot keep them from firing, the dialog asks you to export such tables with their structure or uncheck them.
+To restore the script, connect to a compatible database of the same kind and use [Run SQL file](/docs/features/run-sql-file), `psql` or the MySQL or MariaDB command-line client. Check the destination database and any `DROP` statements first.

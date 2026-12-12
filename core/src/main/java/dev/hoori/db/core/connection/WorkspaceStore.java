@@ -127,14 +127,13 @@ public final class WorkspaceStore {
    */
   public Workspace load() throws IOException {
     var found = json.load(this::parse);
-    if (found != null) {
-      return found;
+    if (found.isPresent()) {
+      return found.get();
     }
     // Only where the workspace is missing: in place of one that is there but could not be read,
     // the older list would bring back connections deleted since, without their passwords, and lose
     // those added since.
-    var older = connectionsJson.load(this::older);
-    return older == null ? Workspace.EMPTY : older;
+    return connectionsJson.load(this::older).orElse(Workspace.EMPTY);
   }
 
   // shortcut: folders nest some 248 deep, within the JSON parser's limit of 500, and a save of a

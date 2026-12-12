@@ -100,7 +100,7 @@ public final class MySqlFamilyDump extends DumpDialect {
         "INSERT INTO " + name + " (" + String.join(", ", names) + ") VALUES",
         false,
         transactional(sql, table),
-        metadata -> values,
+        _ -> values,
         Around.NOTHING));
   }
 

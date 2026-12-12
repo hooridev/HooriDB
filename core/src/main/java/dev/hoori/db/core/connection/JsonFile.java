@@ -1,20 +1,16 @@
 package dev.hoori.db.core.connection;
 
+import dev.hoori.db.core.PrivateFiles;
 import dev.hoori.db.core.connection.WorkspaceStore.UnreadableException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.channels.Channels;
-import java.nio.channels.FileChannel;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.FileAttribute;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,10 +55,6 @@ final class JsonFile {
     T parse(byte[] bytes) throws UnreadableException;
   }
 
-  private interface Content {
-    void write(FileChannel channel) throws IOException;
-  }
-
   private final Path folder;
   final Path file;
   private final String name;
@@ -86,21 +78,17 @@ final class JsonFile {
   }
 
   /**
-   * What {@code parse} makes of the file, or null when there is none; a failure says so in
-   * HooriDB's words. Where it fails, the next save keeps a copy of whatever file it replaces.
+   * Parses an existing file. Only a missing file gives an empty result. If reading or parsing
+   * fails, the next save keeps a copy of the file it replaces.
    */
-  <T> T load(Parse<T> parse) throws IOException {
-    REFUSED.add(file); // until it has been understood, whatever fails
-    var bytes = load();
-    var found = bytes == null ? null : parse.parse(bytes);
-    REFUSED.remove(file);
-    return found;
-  }
-
-  // The file's bytes, or null when there is none; a failure says so in HooriDB's words.
-  private byte[] load() throws IOException {
+  <T> Optional<T> load(Parse<T> parse) throws IOException {
+    REFUSED.add(file);
     try {
-      return read();
+      var bytes = read();
+      Optional<T> found =
+          bytes.isPresent() ? Optional.of(parse.parse(bytes.get())) : Optional.empty();
+      REFUSED.remove(file);
+      return found;
     } catch (UnreadableException unreadable) {
       throw unreadable;
     } catch (IOException e) {
@@ -108,16 +96,16 @@ final class JsonFile {
     }
   }
 
-  // The file's bytes, or null when there is no file: an empty array would be a file that is empty.
-  private byte[] read() throws IOException {
+  // A zero-byte file exists and must go through the same checks as any other file.
+  private Optional<byte[]> read() throws IOException {
     try {
       // Checked first, as a file of any size would be read into memory whole.
       if (Files.size(file) > maxSize) {
         throw unreadable("it is larger than " + (maxSize >> 20) + " MB");
       }
-      return Files.readAllBytes(file);
+      return Optional.of(Files.readAllBytes(file));
     } catch (NoSuchFileException _) {
-      return null;
+      return Optional.empty();
     }
   }
 
@@ -216,26 +204,25 @@ final class JsonFile {
   private boolean write(ByteBuffer bytes, Parse<?> check) throws IOException {
     Files.createDirectories(folder);
     var copy = folder.resolve(setAside(name));
-    boolean kept = true;
-    try {
-      var old = read();
-      if (old != null && (REFUSED.contains(file) || !understood(check, old))) {
-        // The bytes that were checked, and not the file again, which may have changed since.
-        var refused = ByteBuffer.wrap(old);
-        replace(copy, channel -> all(channel, refused));
-      } else {
-        kept = false;
-      }
-    } catch (UnreadableException _) { // too large to have been read
-      replace(copy, channel -> {
-        try (var in = Files.newInputStream(file)) {
-          in.transferTo(Channels.newOutputStream(channel));
-        }
-      });
-    }
-    replace(file, channel -> all(channel, bytes));
+    boolean kept = keepUnreadable(copy, check);
+    PrivateFiles.write(file, bytes);
     REFUSED.remove(file);
     return kept;
+  }
+
+  private boolean keepUnreadable(Path copy, Parse<?> check) throws IOException {
+    try {
+      var old = read();
+      if (old.isEmpty() || (!REFUSED.contains(file) && understood(check, old.get()))) {
+        return false;
+      }
+      // Save the bytes that were checked. The file may have changed since that read.
+      PrivateFiles.write(copy, ByteBuffer.wrap(old.get()));
+    } catch (UnreadableException _) {
+      // Too large to read into memory.
+      PrivateFiles.copy(file, copy);
+    }
+    return true;
   }
 
   private static boolean understood(Parse<?> check, byte[] bytes) {
@@ -245,42 +232,6 @@ final class JsonFile {
     } catch (UnreadableException _) {
       return false;
     }
-  }
-
-  private static void all(FileChannel channel, ByteBuffer bytes) throws IOException {
-    while (bytes.hasRemaining()) {
-      channel.write(bytes);
-    }
-  }
-
-  private void replace(Path target, Content content) throws IOException {
-    // In the same folder, so that the move is a rename on the same file system; the target takes
-    // the permissions of the temporary file, which a history holding secrets must keep to its
-    // owner.
-    var temporary = Files.createTempFile(folder, name + ".", ".tmp", ownerOnly(folder));
-    try {
-      try (var channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
-        content.write(channel);
-        // On disk before the rename, or a crash could leave the new name on an empty file.
-        channel.force(true);
-      }
-      Files.move(
-          temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-    } finally {
-      Files.deleteIfExists(temporary);
-    }
-  }
-
-  /**
-   * What makes a new file in the folder readable and writable by its owner alone, where its file
-   * system has POSIX permissions; nothing elsewhere.
-   */
-  static FileAttribute<?>[] ownerOnly(Path folder) {
-    return folder.getFileSystem().supportedFileAttributeViews().contains("posix")
-        ? new FileAttribute<?>[] {
-          PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
-        }
-        : new FileAttribute<?>[0];
   }
 
   private JsonNode field(

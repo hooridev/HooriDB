@@ -42,10 +42,10 @@ import java.util.function.Consumer;
  * fails unsent too, as the report could not say what the rollback undid.
  *
  * <p>On a failure the run stops, or goes on where {@link Options#goOn} says so; in {@link
- * Options#transaction one transaction} it always stops, and what ran is rolled back, also on a
- * cancel; at the end of the file it is committed. A server that commits DDL by itself, without
- * {@link dev.hoori.db.core.connection.Capability#TRANSACTIONAL_DDL}, commits what ran before as
- * well.
+ * Options#transaction one transaction} an error or cancellation stops the run and rolls back
+ * uncommitted changes. A successful run commits at the end of the file. Servers without
+ * {@link dev.hoori.db.core.connection.Capability#TRANSACTIONAL_DDL} can commit earlier changes
+ * when they execute DDL.
  *
  * <p>It runs once, on the calling thread, which it blocks. {@link #cancel}, from any thread, stops
  * it at once, within a statement or a copy too, and the run ends with its report as on a failure.
@@ -62,7 +62,7 @@ public final class FileRun {
   private static final int ROWS = 1_000;
 
   // The chars of a copy's rows after which it tells how far it came.
-  private static final int TOLD = 1 << 20;
+  private static final int PROGRESS_INTERVAL = 1 << 20;
 
   /**
    * How a run goes.
@@ -120,11 +120,8 @@ public final class FileRun {
    * How a run went: its end, how far it came, the first {@link #LISTED} failures, and its
    * transaction.
    *
-   * @param committedAt in one transaction, the line of the last statement that ran at which the
-   *     server committed by itself, as {@link TransactionControl#commits} finds one, or an {@code
-   *     UNLOCK TABLES} where the file locked tables, so that what ran up to it stays whatever
-   *     became of the transaction; 0 where none ran
-   *
+   * @param committedAt in one transaction, the line of the last statement that may have caused
+   *     an implicit commit, or zero when no such statement ran
    */
   public record Report(
       Ending ending,
@@ -343,17 +340,14 @@ public final class FileRun {
     if (options.transaction() && TransactionControl.in(sql.sql(), provider)) {
       return Optional.of(Failure.of(
           Failure.Kind.INVALID,
-          "The file begins or ends a transaction here, while it runs in one of its own, which this"
-              + " would end: the run stops, and what ran is rolled back. Run the file without one"
-              + " transaction to have it keep its own."));
+          "The file manages its own transactions. To let the file control commits, run it with"
+              + " 'In one transaction' turned off."));
     }
     if (options.transaction() && TransactionControl.mayEndUnseen(sql.sql(), provider)) {
       return Optional.of(Failure.of(
           Failure.Kind.INVALID,
-          "This runs a procedure or a prepared statement, which may commit what ran before it"
-              + " while the file runs in one transaction, which could then not roll it back: the"
-              + " run stops, and what ran is rolled back. Run the file without one transaction to"
-              + " run it."));
+          "A procedure, prepared statement or script can commit changes. To run it, turn off"
+              + " 'In one transaction'."));
     }
     var locks = TransactionControl.tableLocks(sql.sql(), provider);
     boolean commits = TransactionControl.commits(sql.sql(), provider)
@@ -381,7 +375,7 @@ public final class FileRun {
       public int read(char[] into, int from, int length) throws IOException {
         int read = super.read(into, from, length);
         since += Math.max(read, 0);
-        if (since >= TOLD) {
+        if (since >= PROGRESS_INTERVAL) {
           since = 0;
           progress.accept(progress(file));
         }

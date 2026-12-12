@@ -254,7 +254,7 @@ final class FileRunDialog implements Guard.Guarded {
               hidden = false;
             }
           },
-          error -> {
+          _ -> {
             // The status line says how it went all the same.
           });
     }
@@ -481,8 +481,8 @@ final class FileRunDialog implements Guard.Guarded {
         Form.field("On an error", errors)
             .help(
                 transaction
-                    ? "In one transaction an error stops the run, and what ran is rolled back."
-                    : "The failed statements are listed at the end, with their lines."),
+                    ? "In one transaction an error stops the run and rolls back uncommitted changes."
+                    : "The report lists failed statements and their line numbers."),
         Form.field("Transaction", inOne).help(transactionHelp(s, profile)));
     Runnable close = () -> close(s);
     El start = button(PRIMARY, "Run", file != null && connected ? () -> start(s) : null)
@@ -502,11 +502,15 @@ final class FileRunDialog implements Guard.Guarded {
     }
     var provider = profile.provider();
     if (transactionalDdl(s, profile)) {
-      return "Commits at the end of the file, and rolls back on an error or a cancel.";
+      return "Commit at the end of the file. Roll back on error or cancellation.";
     }
-    return provider.displayName() + " commits DDL, such as CREATE, ALTER and DROP, and statements"
-        + " such as LOCK TABLES, UNLOCK TABLES and GRANT by itself, with what ran before them: one"
-        + " transaction does not cover them.";
+    if (!provider.sqlServer()) {
+      return provider.displayName() + " commits most DDL, such as CREATE TABLE and ALTER TABLE."
+          + " Rolling back cannot undo these commits.";
+    }
+    return provider.displayName()
+        + " can commit automatically on DDL, LOCK TABLES, UNLOCK TABLES and GRANT."
+        + " Rolling back cannot undo these commits.";
   }
 
   private El running(State s) {
@@ -645,9 +649,7 @@ final class FileRunDialog implements Guard.Guarded {
       case NONE ->
         text.append(
             stopped
-                ? " What ran before stays, as each statement committed by itself, but for what"
-                    + " ran in a transaction the file began and did not end, which is rolled back"
-                    + " as the session closes."
+                ? " Committed changes remain. Any open transaction is rolled back when the session closes."
                 : "");
       case COMMITTED -> text.append(" The transaction was committed.");
       case ROLLED_BACK -> text.append(rolledBack());
@@ -656,15 +658,15 @@ final class FileRunDialog implements Guard.Guarded {
     return text.toString();
   }
 
-  // What a rollback of the run's transaction left of the file: what ran up to where the server
-  // committed by itself, as at DDL on MariaDB and MySQL, stays.
+  // The SQL text identifies potential commit points. Only the server knows what persisted.
   private String rolledBack() {
+    var message = " The transaction was rolled back.";
     long line = report.committedAt();
     if (line > 0) {
-      return " The transaction was rolled back, but what ran up to line " + Format.LONG.text(line)
-          + " stays, as the server committed it by itself there.";
+      return message + " The statement on line " + Format.LONG.text(line)
+          + " may have committed changes. Check the database before running the file again.";
     }
-    return " The transaction was rolled back: nothing of the file was kept.";
+    return message;
   }
 
   // Whether the connected server rolls back DDL with the transaction, as far as it is known.

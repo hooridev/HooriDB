@@ -1,5 +1,6 @@
 package dev.hoori.db.core.file;
 
+import dev.hoori.db.core.AtomicFile;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.query.QueryException;
@@ -10,7 +11,6 @@ import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -20,7 +20,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
@@ -59,15 +58,12 @@ public final class Export {
    */
   public static long write(Path file, Format format, Reading reading)
       throws IOException, QueryException {
-    var folder = file.toAbsolutePath().getParent();
-    var part = folder.resolve("." + file.getFileName() + "." + UUID.randomUUID() + ".part");
-    // Made new, as any file the user makes there, which tells the permissions a new file gets.
-    var opened = Files.newOutputStream(part, StandardOpenOption.CREATE_NEW);
-    try {
+    try (var pending = AtomicFile.withDefaultPermissions(file)) {
+      var part = pending.path();
+      var made = ownerOnly(part);
       long rows;
-      Optional<Set<PosixFilePermission>> made;
-      try (var out = new BufferedOutputStream(opened, 64 * 1024)) {
-        made = ownerOnly(part);
+      try (var out = new BufferedOutputStream(
+          Files.newOutputStream(part, StandardOpenOption.WRITE), 64 * 1024)) {
         var writer = RowWriter.of(format, out);
         rows = reading.read(writer);
         writer.finish();
@@ -75,15 +71,8 @@ public final class Export {
       if (made.isPresent()) {
         Files.setPosixFilePermissions(part, given(file, made.get()));
       }
-      replace(part, file);
+      replace(pending, file);
       return rows;
-    } catch (IOException | QueryException | RuntimeException e) {
-      try {
-        Files.deleteIfExists(part);
-      } catch (IOException left) {
-        e.addSuppressed(left);
-      }
-      throw e;
     }
   }
 
@@ -110,12 +99,9 @@ public final class Export {
     }
   }
 
-  // Puts the part in the file's place in one step, so that the file is the old one or the new
-  // one, never a part of either; a file system that cannot do that fails the export, which leaves
-  // the folder as it was.
-  private static void replace(Path part, Path file) throws IOException {
+  private static void replace(AtomicFile pending, Path file) throws IOException {
     try {
-      Files.move(part, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      pending.replace();
     } catch (AtomicMoveNotSupportedException e) {
       var refused = new FileSystemException(
           file.toString(),

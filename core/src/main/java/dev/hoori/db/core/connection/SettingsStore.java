@@ -113,8 +113,7 @@ public final class SettingsStore {
    *     gives
    */
   public Loaded load() throws IOException {
-    var found = json.load(this::parse);
-    return found == null ? new Loaded(Settings.DEFAULT, List.of()) : found;
+    return json.load(this::parse).orElseGet(() -> new Loaded(Settings.DEFAULT, List.of()));
   }
 
   private Loaded parse(byte[] bytes) throws WorkspaceStore.UnreadableException {
