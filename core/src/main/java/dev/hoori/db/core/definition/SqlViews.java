@@ -5,15 +5,12 @@ import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.log.Journal;
-import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The views of a server of SQL, on a JDBC connection in auto-commit, as {@link
@@ -98,7 +95,7 @@ public record SqlViews(Connection connection, Provider provider, boolean readOnl
       return inTransaction(sql, views, change);
     }
     for (var statement : change.statements()) {
-      send(sql, statement);
+      sql.send(statement);
     }
     return new Done();
   }
@@ -130,7 +127,7 @@ public record SqlViews(Connection connection, Provider provider, boolean readOnl
         return new Stale(since.get());
       }
       for (var statement : change.statements()) {
-        send(sql, statement);
+        sql.send(statement);
       }
       sql.call(Journal.COMMIT, () -> {
         connection.commit();
@@ -150,33 +147,6 @@ public record SqlViews(Connection connection, Provider provider, boolean readOnl
         return null;
       });
     }
-  }
-
-  // A plain statement, as the user's text says it: a prepared one would take a ? for a parameter.
-  private void send(Sql sql, String statement) throws QueryException {
-    var running = new AtomicReference<Statement>();
-    Journal.sql(
-        provider,
-        sql.purpose(),
-        statement,
-        done -> Outcome.DONE,
-        () -> Query.run(
-            connection,
-            provider,
-            () -> {
-              var sent = running.get();
-              if (sent != null) {
-                sent.cancel();
-              }
-            },
-            () -> {
-              try (var sent = connection.createStatement()) {
-                running.set(sent);
-                sent.setEscapeProcessing(false);
-                return sent.execute(statement);
-              }
-            },
-            ran -> false));
   }
 
   // A failure to end a snapshot that was only read in changes nothing of what was read; a

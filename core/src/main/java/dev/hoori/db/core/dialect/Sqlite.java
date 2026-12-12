@@ -14,6 +14,7 @@ import dev.hoori.db.core.connection.Tls;
 import dev.hoori.db.core.data.RowsDialect;
 import dev.hoori.db.core.data.SqliteRows;
 import dev.hoori.db.core.definition.DefinitionDialect;
+import dev.hoori.db.core.definition.TableDialect;
 import dev.hoori.db.core.definition.ViewDialect;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.dump.DumpDialect;
@@ -173,6 +174,11 @@ public final class Sqlite implements Dialect {
   @Override
   public DefinitionDialect definitions() {
     throw new UnsupportedOperationException();
+  }
+
+  @Override
+  public TableDialect tables() {
+    return TableDialect.FILE;
   }
 
   @Override

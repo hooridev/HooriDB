@@ -27,6 +27,7 @@ import dev.hoori.db.core.data.RowsDialect;
 import dev.hoori.db.core.definition.DefinitionDialect;
 import dev.hoori.db.core.definition.PostgreSqlDefinitions;
 import dev.hoori.db.core.definition.PostgreSqlViews;
+import dev.hoori.db.core.definition.TableDialect;
 import dev.hoori.db.core.definition.ViewDialect;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.dump.DumpDialect;
@@ -185,6 +186,11 @@ public final class PostgreSql implements Dialect {
   @Override
   public DefinitionDialect definitions() {
     return definitions;
+  }
+
+  @Override
+  public TableDialect tables() {
+    return TableDialect.POSTGRES;
   }
 
   @Override

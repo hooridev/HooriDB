@@ -24,6 +24,8 @@ import dev.hoori.db.core.data.KeyedRead;
 import dev.hoori.db.core.data.Page;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.definition.SqlViews;
+import dev.hoori.db.core.definition.TableChange;
+import dev.hoori.db.core.definition.TableDefinition;
 import dev.hoori.db.core.definition.Views;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentEdit;
@@ -491,6 +493,12 @@ interface Servers {
      * @throws QueryException {@link QueryException.Failure#OTHER} on a server of documents
      */
     Exporter exporter() throws QueryException;
+
+    /** Reads the table's editable definition anew on this session. */
+    TableDefinition definition(Table table) throws QueryException;
+
+    /** Applies the preview, checking the table's current definition first. */
+    void alter(TableChange change) throws QueryException;
 
     /**
      * What reads views' definitions and changes them on this connection, as {@link Views} says;
@@ -1061,6 +1069,16 @@ interface Servers {
     }
 
     @Override
+    public TableDefinition definition(Table table) throws QueryException {
+      throw QueryException.of(QueryException.Failure.OTHER, NO_FIXED_COLUMNS);
+    }
+
+    @Override
+    public void alter(TableChange change) throws QueryException {
+      throw QueryException.of(QueryException.Failure.OTHER, NO_FIXED_COLUMNS);
+    }
+
+    @Override
     public Views views() throws QueryException {
       throw QueryException.of(
           QueryException.Failure.OTHER, "A server of documents has no views of SQL");
@@ -1518,6 +1536,18 @@ interface Servers {
     public Exporter exporter() throws QueryException {
       usable();
       return new SqlExporter(connection, provider);
+    }
+
+    @Override
+    public TableDefinition definition(Table table) throws QueryException {
+      usable();
+      return TableDefinition.read(connection, provider, table);
+    }
+
+    @Override
+    public void alter(TableChange change) throws QueryException {
+      usable();
+      change.apply(connection, provider, readOnly);
     }
 
     @Override

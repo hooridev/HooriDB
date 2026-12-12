@@ -77,6 +77,7 @@ final class Frame {
     root.overlay(s.dialogs.about ? aboutDialog(s) : null);
     root.overlay(s.dialogs.dataExport == null ? null : s.dialogs.dataExport.view(s));
     root.overlay(FileRunDialog.overlay(s));
+    root.overlay(s.dialogs.table == null ? null : s.dialogs.table.view(s));
     root.overlay(s.dialogs.importing == null ? null : s.dialogs.importing.view(s));
   }
 
@@ -167,6 +168,7 @@ final class Frame {
         || s.dialogs.about
         || s.dialogs.fileRun != null && s.dialogs.fileRun.shown()
         || s.dialogs.dataExport != null
+        || s.dialogs.table != null
         || s.dialogs.importing != null;
   }
 
@@ -1514,6 +1516,7 @@ final class Frame {
         || s.dialogs.fileRun != null && s.dialogs.fileRun.shown()
         || s.dialogs.export != null
         || s.dialogs.dataExport != null
+        || s.dialogs.table != null
         || s.dialogs.importing != null
         || asks(s, s.tabs.main().active());
   }

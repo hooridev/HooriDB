@@ -601,13 +601,7 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
       }
       var open = outline.get().open();
       var close = outline.get().close();
-      var parts = new ArrayList<String>();
-      var from = open + 1;
-      for (var comma : outline.get().commas()) {
-        parts.add(created.substring(from, comma).strip());
-        from = comma + 1;
-      }
-      parts.add(created.substring(from, close).strip());
+      var parts = outline.get().parts(created);
       var counted = counted(provider, parts);
       var kept = new ArrayList<String>();
       var indexes = new ArrayList<String>();
@@ -630,11 +624,26 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
           List.copyOf(keys));
     }
 
+    static List<String> parts(String created, List<Statements.Piece> pieces) {
+      return Outline.of(created, pieces).map(o -> o.parts(created)).orElse(List.of());
+    }
+
     /**
      * The parenthesis that holds the columns, keys and constraints, and the commas between them,
      * outside names and texts.
      */
     private record Outline(int open, int close, List<Integer> commas) {
+
+      List<String> parts(String created) {
+        var parts = new ArrayList<String>();
+        var from = open + 1;
+        for (var comma : commas) {
+          parts.add(created.substring(from, comma).strip());
+          from = comma + 1;
+        }
+        parts.add(created.substring(from, close).strip());
+        return parts;
+      }
 
       static Optional<Outline> of(String created, List<Statements.Piece> pieces) {
         var open = -1;

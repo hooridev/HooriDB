@@ -16,6 +16,7 @@ Workspace connects to a database server when you open a connection in the tree a
 2. Expand each level to load its children from the server:
    - PostgreSQL: Connection, then databases, schemas, tables and views, and columns.
    - MySQL and MariaDB: Connection, then databases, tables and views, and columns.
+   - SQLite: Connection, then `main`, tables and views, and columns.
    - MongoDB: Connection, then databases, collections and views, and fields from a sample of documents. See [MongoDB](/docs/features/mongodb#browse-databases-and-collections).
 
 You can have multiple connections open at the same time. The bottom-left corner of the status bar shows how many connections are currently connected (for example, `2 connected`).
@@ -36,6 +37,21 @@ Select a table or view and start typing its name. Workspace selects a match in t
 Repeat the same letter to cycle through matches. Press `Esc` or pause for a second to start a new search.
 
 To open a table or view in a tab, double-click it in the tree, select it and press `Enter`, or right-click it and choose **Open**. See [Table data](/docs/features/table-data). To see a view's definition instead, press `Shift+Enter` or choose **Definition**; see [Views](/docs/features/views).
+
+## Edit a table
+
+Right-click a table in **Workspace** and choose **Edit table…**. This command is disabled on read-only connections. Finish any pending row edits before applying a change.
+
+1. Select a column to edit its name, data type, default or **Allow NULL** setting. Enter defaults as SQL, for example `'pending'` or `0`. Clear the field to remove a default.
+2. Use **Add column** to append a column or **Drop column** to mark one for removal. **Reset** reverts the selected column. **Undo drop** keeps any edits you made before marking it.
+3. In **Indexes**, **Unique keys** or **Foreign keys**, use **Add** to create a definition. Select the columns in order. Use **+** for another column and the up arrow to change the order. The suggested name follows the selected columns until you edit it.
+4. For a foreign key, choose the referenced table in the same database. Pair each local column with a referenced column and choose the actions for updates and deletes. The database checks the relationship when you execute the DDL.
+5. Choose **Preview DDL** to inspect the generated SQL. **Back** returns to the draft. **Copy SQL** lets you use the statements elsewhere without running them.
+6. Check the target connection and table. Changing a type can alter existing values. Dropping a column deletes its values and requires an extra confirmation. Only **Execute DDL** sends the changes.
+
+The editor uses its own session. It checks the current columns, indexes and outgoing foreign keys again before applying the preview. If they have changed, reopen the editor. PostgreSQL and SQLite run the changes in one transaction. MySQL and MariaDB run a single `ALTER TABLE` that commits immediately. After success, Workspace and the open table tab reload their columns.
+
+Existing keys and indexes are shown for reference. You cannot drop a primary key column here. Generated columns and special definitions have limited editing. On SQLite, the type and default of an existing column stay read-only. Adding a `NOT NULL` column there requires a non-NULL default. SQLite uses unique indexes for unique keys. A foreign key can be added to one new nullable column with no default or a NULL default.
 
 ## Refresh, copy names, and disconnect
 

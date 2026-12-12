@@ -377,7 +377,7 @@ final class ImportDialog {
   // The tabs of the table read it anew where rows were committed.
   private void imported(State s) {
     if (count.committed() > 0) {
-      s.imported(id, table);
+      s.reloadTable(id, table);
     }
   }
 

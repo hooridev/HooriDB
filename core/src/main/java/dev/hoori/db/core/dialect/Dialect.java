@@ -2,6 +2,7 @@ package dev.hoori.db.core.dialect;
 
 import dev.hoori.db.core.data.RowsDialect;
 import dev.hoori.db.core.definition.DefinitionDialect;
+import dev.hoori.db.core.definition.TableDialect;
 import dev.hoori.db.core.definition.ViewDialect;
 import dev.hoori.db.core.dump.DumpDialect;
 import dev.hoori.db.core.nullability.NullabilityDialect;
@@ -42,6 +43,9 @@ public non-sealed interface Dialect extends Traits {
 
   /** How its servers tell what their sessions do. */
   MonitorDialect monitor();
+
+  /** How a table's columns can be changed in place. */
+  TableDialect tables();
 
   /** How its objects' definitions are read. */
   DefinitionDialect definitions();

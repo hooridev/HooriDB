@@ -30,6 +30,8 @@ import dev.hoori.db.core.definition.Item;
 import dev.hoori.db.core.definition.Listed;
 import dev.hoori.db.core.definition.Placement;
 import dev.hoori.db.core.definition.References;
+import dev.hoori.db.core.definition.TableChange;
+import dev.hoori.db.core.definition.TableDefinition;
 import dev.hoori.db.core.definition.ViewChange;
 import dev.hoori.db.core.definition.ViewDefinition;
 import dev.hoori.db.core.definition.Views;
@@ -4171,6 +4173,30 @@ final class FakeServers implements Servers {
           done.add(key);
         }
       };
+    }
+
+    @Override
+    public TableDefinition definition(Table t) throws QueryException {
+      return table(
+          "definition " + path(t),
+          t,
+          false,
+          line -> new TableDefinition(
+              made.provider(),
+              t,
+              tableColumns(t, line).stream()
+                  .map(c -> new TableDefinition.Field(c, false))
+                  .toList(),
+              "",
+              List.of(),
+              List.of()));
+    }
+
+    @Override
+    public void alter(TableChange change) throws QueryException {
+      for (var sql : change.statements()) {
+        table("ddl " + host + " " + sql, change.table(), true, _ -> true);
+      }
     }
 
     // A view's definition as the test gave it or made up of its outline; a change runs its

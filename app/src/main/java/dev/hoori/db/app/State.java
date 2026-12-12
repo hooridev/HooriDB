@@ -1202,6 +1202,9 @@ final class State {
   }
 
   private void close() {
+    if (dialogs.table != null && dialogs.table.askDiscard(this, this::close)) {
+      return;
+    }
     // The consoles and edited tables first: their answers come back here, and Cancel gives up
     // closing.
     if (guard.asks(this, Guard.EXIT, "HooriDB closes", guarded(null), this::close)) {
@@ -1567,8 +1570,8 @@ final class State {
     }
   }
 
-  /** What an import wrote into the table: its tabs that hold no edits read it anew. */
-  void imported(UUID id, Table table) {
+  /** After an import or a definition change, reload open tabs that hold no pending edits. */
+  void reloadTable(UUID id, Table table) {
     for (var tab : tables(id)) {
       if (tab.table.equals(table) && !tab.atStake()) {
         tab.open(this, true);
