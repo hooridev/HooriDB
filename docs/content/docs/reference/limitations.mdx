@@ -7,10 +7,11 @@ HooriDB is in early development. The list below covers what it cannot do yet.
 
 ## Table data
 
-- In a table tab grid, a table without a primary key or a unique key of `NOT NULL` columns names a row by all its values, so a change of one of two identical rows is refused, and a row with a cut-short value cannot be edited (see [Table data](/docs/features/table-data#edit-insert-and-delete-rows)). In an [SQL console](/docs/features/console#edit-query-results), single-table `SELECT` results with a primary key support updating existing cells only: a new row may not match the query, and the console does not run the query again after a commit, so deleted rows would still show.
-- You cannot filter or sort rows in the grid.
-- A table grid displays at most 2,147,483,647 rows, and copying from a grid is limited to 100,000 selected cells at once from rows that are already loaded.
-- Values longer than 1,024 characters can be fetched whole in the value panel only for tables with a primary key or a unique key of `NOT NULL` columns, and for MongoDB collections (by the document's `_id`). In tables without such a key, and in SQL console results, the value panel shows only the first 1,024 characters.
+- When a table lacks a primary key or a unique key of `NOT NULL` columns, HooriDB identifies a row by all its values. It cannot safely change duplicate rows or rows with shortened values. See [Edit, insert and delete rows](/docs/features/table-data#edit-insert-and-delete-rows).
+- [Edit query results](/docs/features/console#edit-query-results) supports updates to existing cells in qualifying PostgreSQL, MySQL and MariaDB queries. Open the table for inserts and deletes.
+- Use [table filters and sorting](/docs/features/table-data#filter-and-sort-rows) to change which rows the database returns. In the console, edit the query and run it again.
+- A table grid displays at most 2,147,483,647 rows. You can copy up to 100,000 selected cells at once from loaded rows.
+- To fetch a shortened value again, HooriDB needs a primary key, a unique key of `NOT NULL` columns or a MongoDB document’s `_id`. The [console value panel](/docs/features/console#read-results-and-messages) can show only what the result retained.
 
 ## Databases and platforms
 
@@ -32,7 +33,7 @@ HooriDB is in early development. The list below covers what it cannot do yet.
 ## Browsing and schema management
 
 - The Workspace tree shows databases, schemas (on PostgreSQL and H2), tables, views, columns, and [functions and procedures](/docs/features/routines). It does not list constraints, sequences, triggers, events, or other objects.
-- Routines are not found by the command palette's `@` search or offered by completion. Routine tabs are not reopened at the next start. PostgreSQL gives no source for an aggregate function, and HooriDB does not change only a routine's characteristics with `ALTER`. MariaDB's packages are not listed.
+- Use Workspace or [SQL completion](/docs/features/console#complete-sql-keywords-and-names) to find routines. The command palette’s `@` search omits them. Routine tabs are not reopened at the next start. PostgreSQL gives no source for an aggregate function, and HooriDB does not change only a routine's characteristics with `ALTER`. MariaDB's packages are not listed.
 - On MySQL, Save drops a routine and creates it again: the privileges granted on that routine alone are gone afterwards and must be granted again by hand. The routine's `character_set_client` is not kept. If the connection is lost between the `DROP` and the `CREATE`, the routine is gone, and its source stays in the tab. A connection lost while Save tries the text under its own name may leave a `hooridb_check_…` routine behind.
 - Run cannot call PostgreSQL's aggregate, window and trigger functions, functions of polymorphic arguments, or functions that return `record` without OUT arguments; call them in a console.
 - The [table editor](/docs/features/browse#edit-a-table) changes columns and creates indexes, unique keys and foreign keys on existing tables. Use SQL to change existing keys or indexes, manage primary keys and schemas, or create tables. SQL views have their [own tab](/docs/features/views) on PostgreSQL, MySQL and MariaDB. MongoDB views cannot be created or changed yet.
@@ -42,12 +43,12 @@ HooriDB is in early development. The list below covers what it cannot do yet.
 
 ## SQL console and history
 
-- In **Auto** mode with no open transaction, plain read queries load as you scroll. Other console results, and every result in **Manual** mode or while a transaction is open, are read whole before they appear and keep only the first 100,000 rows of each result.
+- A console result keeps at most 100,000 rows. An idle stream can close sooner. See [Large results](/docs/features/transactions#large-results).
 - Running a `USE` statement in SQL does not update the **Database** dropdown in the console toolbar.
 - On PostgreSQL, code completions assume the default search path (`"$user", public`) and do not follow custom `search_path` settings. Tables in system schemas appear in completions only after you expand them in Workspace.
-- Statements longer than 64 KB are not recorded in History, and History keeps at most 1,000 statements per connection.
+- Statements larger than 64 KiB in UTF-8 are not recorded in History, and History keeps at most 1,000 statements per connection.
 - You cannot copy rows from the **Messages** tab.
-- There is no SQL formatter or visual query plan viewer.
+- [Explain](/docs/features/console#inspect-an-execution-plan) uses a separate connection. Temporary objects and uncommitted changes in the console session are unavailable to the planner.
 
 ## Import and export
 

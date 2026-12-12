@@ -5,7 +5,7 @@ description: Keyboard shortcuts in HooriDB, grouped by where they work.
 
 ## Window and navigation
 
-These shortcuts work in both the main window and torn-off tab windows.
+Most shortcuts work in both the main window and detached tab windows. The focused editor or grid gets the first chance to handle a key. For example, `Ctrl+0` sets a nullable cell to `NULL` while editing a grid.
 
 | Shortcut                                    | Action                                                                              |
 | ------------------------------------------- | ----------------------------------------------------------------------------------- |
@@ -35,6 +35,11 @@ These shortcuts work in both the main window and torn-off tab windows.
 | `Shift+Enter`             | Open or close the value panel (works in the grid and inside the value panel) |
 | `Alt+ArrowUp`             | Show the selected column's full name and type                                |
 | `Ctrl+Q`                  | Preview a related row in an SQL table, or close the preview                  |
+| `Alt+ArrowDown`           | Open the table column’s filter                                               |
+| `Enter` or `F2`           | Edit the selected cell where permitted                                       |
+| `Ctrl+0`                  | Set an editable, nullable cell to `NULL`                                     |
+| `Ctrl+V`                  | Paste into editable cells                                                    |
+| `Ctrl+Z` or `Ctrl+Y`      | Undo or redo pending edits                                                   |
 | `Esc`                     | Close the related row preview and return to the selected cell                |
 | `Ctrl+C` or `Ctrl+Insert` | Copy selected cells or rows (table grids, console result grids, and History) |
 | `Ctrl+A`                  | Select all cells in the grid                                                 |
@@ -45,17 +50,20 @@ When a [result chart](/docs/features/console#chart-a-query-result) has focus, us
 
 ## Console
 
-| Shortcut               | Action                                                                                                                                 |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `Ctrl+Enter`           | **Run**: run the selection, or the statement at the caret                                                                              |
-| `Ctrl+Shift+Enter`     | **Run all**: run every statement in the editor                                                                                         |
-| `Ctrl+Space`           | Open the completion list at the caret                                                                                                  |
-| `Ctrl+Q`               | Show quick documentation for the table or column at the caret (SQL consoles only)                                                      |
-| `Ctrl+B`, `Ctrl+click` | Open the table at the caret, or for a column its referenced table if it has one outgoing foreign key, else its own (SQL consoles only) |
-| `F8`, `Shift+F8`       | Jump to the next or previous error in the editor                                                                                       |
-| `Ctrl+Alt+L`           | Format the statements (MongoDB consoles only)                                                                                          |
-| `Ctrl+Shift+C`         | **Commit**: commit the open transaction (SQL consoles only)                                                                            |
-| `Ctrl+Shift+R`         | **Rollback**: roll back the transaction (SQL consoles only)                                                                            |
+| Shortcut                 | Action                                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `Ctrl+Enter`             | **Run**: run the selection, or the statement at the caret                                            |
+| `Ctrl+Shift+Enter`       | **Run all**: run every statement in the editor                                                       |
+| `Ctrl+Space`             | Open the completion list at the caret                                                                |
+| `Ctrl+Q`                 | Show documentation for the name at the caret                                                         |
+| `Ctrl+B` or `Ctrl+click` | Open the referenced table, routine or MongoDB collection                                             |
+| `F8` or `Shift+F8`       | Jump to the next or previous editor error                                                            |
+| `Ctrl+Alt+L`             | Format SQL or MongoDB shell statements                                                               |
+| `Ctrl+Shift+E`           | Explain the selected statement or the statement at the caret                                         |
+| `Ctrl+Shift+A`           | Run [Explain Analyze](/docs/features/console#inspect-an-execution-plan) on supported SQL connections |
+| `Ctrl+Alt+Enter`         | Run a MongoDB aggregation through the current stage                                                  |
+| `Ctrl+Shift+C`           | Commit the SQL transaction                                                                           |
+| `Ctrl+Shift+R`           | Roll back the SQL transaction                                                                        |
 
 ## Dialogs, completions, and command palette
 
