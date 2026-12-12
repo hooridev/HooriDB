@@ -250,11 +250,6 @@ S7467 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.grid
 S7467 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.stop
 S7467 app/src/main/java/dev/hoori/db/app/Teller.java#Teller.close
 S7467 app/src/main/java/dev/hoori/db/app/Teller.java#Teller.close
-S7467 app/src/main/java/dev/hoori/db/app/TypesTab.java#TypesTab.chosen
-S7467 app/src/main/java/dev/hoori/db/app/TypesTab.java#TypesTab.more
-S7467 app/src/main/java/dev/hoori/db/app/TypesTab.java#TypesTab.stop
-S7467 app/src/main/java/dev/hoori/db/app/TypesTab.java#TypesTab.stop
-S7467 app/src/main/java/dev/hoori/db/app/TypesTab.java#TypesTab.stop
 S7467 app/src/main/java/dev/hoori/db/app/Updates.java#Updates.check
 S7467 app/src/main/java/dev/hoori/db/app/Updates.java#Updates.restartNow
 S7467 app/src/main/java/dev/hoori/db/app/Updates.java#Updates.shown

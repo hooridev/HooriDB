@@ -31,7 +31,6 @@ import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.query.QueryException;
-import dev.hoori.db.core.types.CollectionSample;
 import dev.hoori.db.core.types.TableType;
 import dev.hoori.db.core.types.TypeScript.BigIntegers;
 import dev.hoori.db.core.types.TypeScript.Decimals;
@@ -50,7 +49,6 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The TypeScript declarations of a schema's tables and views, or of a database's where the server
@@ -114,18 +112,9 @@ final class TypesTab implements Tab {
   final CodeEditor.State editor = new CodeEditor.State().readOnly(true);
   private final Menu.State sampleMenu = new Menu.State();
 
-  // On a server of documents: how many documents of each collection are read, the collections
-  // to read in turn and the one read now, the sample of it under way, the types read so far, and
-  // how far its sample is.
-  Sample sample = Sample.of(Settings.DEFAULT.documentSample());
-  private List<Table> queue; // null while none are read
-  private int sampled;
-  private Servers.Sampling sampling; // null while no sample is open
-  // The sample of this read whose cursor may be open on the server, set on the lane as it opens,
-  // so that Stop frees it also where the tab has not taken it yet; a new one for each read.
-  private AtomicReference<Servers.Sampling> opened = new AtomicReference<>();
-  private final List<TableType> declared = new ArrayList<>();
-  CollectionSample.Step step; // of the collection read now, or last; null before one
+  Sample sample;
+  private TypeSamples samples;
+  private TypeSamples.Batch batch;
   boolean stopped; // whether Stop ended the last read before its end
 
   Path file; // where it was last saved, or null
@@ -212,8 +201,7 @@ final class TypesTab implements Tab {
           link -> link.types(of, named),
           got -> {
             asked = null;
-            found = got;
-            written = null;
+            setTypes(got);
           },
           error -> failed(s, error, READ_FAILED));
     });
@@ -222,10 +210,7 @@ final class TypesTab implements Tab {
   // Reads the collection, or each of the database's in turn, from a sample of its documents.
   private void sampleAll(State s, Lane session) {
     stopped = false;
-    step = null;
-    sampling = null;
-    opened = new AtomicReference<>();
-    declared.clear();
+    batch = null;
     if (table.isPresent()) {
       begin(s, session, List.of(table.get()));
       return;
@@ -244,110 +229,64 @@ final class TypesTab implements Tab {
   }
 
   private void begin(State s, Lane session, List<Table> collections) {
-    sampled = 0;
-    if (collections.isEmpty()) {
-      queue = null;
-      found = List.of();
-      written = null;
+    samples = new TypeSamples(collections, sample.size());
+    batch = samples.start();
+    if (batch.next().isEmpty()) {
+      setTypes(List.of());
+      samples = null;
       return;
     }
-    queue = List.copyOf(collections);
-    open(s, session);
+    more(s, session);
   }
 
-  // Opens the sample of the collection read now.
-  private void open(State s, Lane session) {
-    var collection = queue.get(sampled);
-    var size = sample.size();
-    var holder = opened;
-    asked = session.ask(
-        s.app,
-        "sample the documents of " + collection.name(),
-        Lane.Priority.VIEW,
-        link -> {
-          var got = link.sample(collection, size);
-          holder.set(got);
-          return got;
-        },
-        got -> {
-          asked = null;
-          sampling = got;
-          more(s, session);
-        },
-        error -> failed(s, error, READ_FAILED));
-  }
-
-  // Reads the next batch of the sample.
-  private void more(State s, Lane session) {
-    var open = sampling;
-    asked = session.ask(
-        s.app,
-        "sample the documents of " + queue.get(sampled).name(),
-        Lane.Priority.VIEW,
-        link -> open.next(CollectionSample.BATCH),
-        got -> {
-          asked = null;
-          took(s, session, got);
-        },
-        error -> failed(s, error, READ_FAILED));
-  }
-
-  // The types grow by what a batch held; then the next batch, or the next collection.
-  private void took(State s, Lane session, CollectionSample.Step got) {
-    step = got;
-    if (declared.size() > sampled) {
-      declared.set(sampled, got.type());
-    } else {
-      declared.add(got.type());
-    }
-    found = List.copyOf(declared);
+  private void setTypes(List<TableType> declarations) {
+    found = declarations;
     written = null;
-    if (!got.done()) {
-      more(s, session);
-      return;
-    }
-    sampling = null;
-    opened.set(null); // read to its end, which freed its cursor
-    if (++sampled < queue.size()) {
-      open(s, session);
-    } else {
-      queue = null;
-    }
   }
 
-  /** Stop: ends the read under way, keeping the types read so far, and frees its cursor. */
+  private void more(State s, Lane session) {
+    var next = batch.next().orElseThrow();
+    asked = session.ask(
+        s.app,
+        "sample the documents of " + next.collection(),
+        Lane.Priority.VIEW,
+        samples,
+        got -> {
+          asked = null;
+          batch = got;
+          setTypes(got.types());
+          if (got.next().isPresent()) {
+            more(s, session);
+          } else {
+            samples = null;
+          }
+        },
+        error -> failed(s, error, READ_FAILED));
+  }
+
+  /** Keep completed batches, and free the cursor before another run can start on this session. */
   void stop(State s) {
     if (asked == null) {
       return;
     }
     asked.cancel();
     asked = null;
-    sampling = null;
-    queue = null;
     stopped = true;
-    // Nothing read yet is not a database without collections: nothing to show, then.
-    found = declared.isEmpty() ? null : List.copyOf(declared);
-    written = null;
-    // On the lane, after the call that was cancelled, whose sample it may have opened all the
-    // same, and before what is asked next at the same priority, as a read anew.
-    var holder = opened;
-    opened = new AtomicReference<>();
-    if (lane != null) {
+    // Stopping before the first result says nothing about whether the collection is empty.
+    setTypes(batch == null || batch.types().isEmpty() ? null : batch.types());
+    var cancelled = samples;
+    samples = null;
+    if (cancelled != null && lane != null) {
       lane.ask(
           s.app,
           "free the sample's cursor",
           Lane.Priority.VIEW,
-          link -> {
-            var left = holder.getAndSet(null);
-            if (left != null) {
-              left.close();
-            }
+          _ -> {
+            cancelled.close();
             return true;
           },
-          done -> {
-            // Freed; what was read stays.
-          },
-          error -> {
+          _ -> {},
+          _ -> {
             // The server frees it as the session ends, or after its own timeout.
           });
     }
@@ -355,7 +294,7 @@ final class TypesTab implements Tab {
 
   /** Samples anew, of the number of documents chosen. */
   void resample(State s, Sample chosen) {
-    if (chosen == sample) {
+    if (sample.equals(chosen)) {
       return;
     }
     sample = chosen;
@@ -367,8 +306,7 @@ final class TypesTab implements Tab {
 
   private void failed(State s, Exception error, String title) {
     asked = null;
-    queue = null;
-    sampling = null;
+    samples = null;
     if (error instanceof InterruptedException) {
       return; // cancelled, or its session ended under it
     }
@@ -451,7 +389,7 @@ final class TypesTab implements Tab {
             write(s, named);
           }
         },
-        e -> {
+        _ -> {
           saving = null;
           replacing = named; // asked, as it may exist
         });
@@ -503,11 +441,9 @@ final class TypesTab implements Tab {
     if (asked != null) {
       asked.cancel();
       asked = null;
-      stopped = queue != null;
+      stopped = samples != null;
     }
-    queue = null;
-    sampling = null; // its cursor goes with the session
-    opened = new AtomicReference<>();
+    samples = null; // its cursor goes with the session
     closeSession(s);
   }
 
@@ -709,16 +645,16 @@ final class TypesTab implements Tab {
 
   // How far the sample is: of which collection, and how many of its documents are read.
   private El progress(Theme t) {
-    if (asked == null || queue == null) {
+    if (samples == null) {
       return null;
     }
-    var collection = queue.get(sampled).name();
-    var what = queue.size() == 1
-        ? "Sampling " + collection
-        : "Sampling " + collection + " (" + (sampled + 1) + " of " + queue.size() + ")";
-    var now = step != null && declared.size() > sampled ? step : null;
-    long read = now == null ? 0 : now.read();
-    var of = now == null ? sample.size() : now.of();
+    var current = batch.next().orElseThrow();
+    var what = "Sampling " + current.collection();
+    if (current.total() > 1) {
+      what += " (" + current.position() + " of " + current.total() + ")";
+    }
+    long read = current.read();
+    var of = current.of();
     double fraction =
         of.isPresent() && of.getAsLong() > 0 ? Math.min(1, (double) read / of.getAsLong()) : 0;
     var detail = of.isPresent()

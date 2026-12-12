@@ -125,10 +125,9 @@ class DocumentTypesTabTest {
   void theTypesGrowWithEachBatchAndStopKeepsWhatWasRead() throws Exception {
     var app = app();
     var gate = c.servers.hold("sample " + ORDERS + " 500");
-    // Its session opens with the sample, then the first batch is read, and the second is held:
-    // an await after it would wait for the gate.
-    c.run(
-        app, menu("orders", TYPES) + "await\nframe\nawait\nframe\nadvance 1\nframe\nsnap first\n");
+    // Stop while the second batch is held. The first is already visible at that point.
+    c.run(app, menu("orders", TYPES) + "await\nframe\nadvance 1\nframe\nsnap first\n");
+    CatalogTreeTest.eventually(() -> c.servers.calls.contains("sample " + ORDERS + " 500"));
     var first = c.tree("first");
     // The first batch shows while the second is read.
     assertTrue(first.contains("Sampling orders"), first);
@@ -158,8 +157,8 @@ class DocumentTypesTabTest {
   void aStopBeforeTheFirstBatchShowsNothingRatherThanNoCollections() throws Exception {
     var app = app();
     var gate = c.servers.hold("sample " + ORDERS + " 0");
-    // Its session opens with the sample, and the first batch is held.
-    c.run(app, menu("orders", TYPES) + "await\nframe\nadvance 1\nframe\n");
+    c.run(app, menu("orders", TYPES) + "frame\nadvance 1\nframe\n");
+    CatalogTreeTest.eventually(() -> c.servers.calls.contains("sample " + ORDERS + " 0"));
     c.run(app, "press role=button label=\"Stop\"\nframe\nadvance 1\nframe\n");
     gate.countDown();
     c.run(app, SETTLE + "snap stopped\n");
@@ -167,6 +166,7 @@ class DocumentTypesTabTest {
     assertFalse(stopped.contains("Nothing to declare"), stopped);
     assertTrue(stopped.contains("\"Stopped\""), stopped);
     assertTrue(stopped.contains("role=button label=\"Refresh\""), stopped);
+    assertTrue(c.servers.calls.contains("sample " + ORDERS + " close"), c.servers.calls.toString());
     assertEquals("", text(app));
     assertFalse(tab(app).busy());
   }
@@ -177,7 +177,7 @@ class DocumentTypesTabTest {
     c.run(app, menu("orders", TYPES) + SETTLE + SETTLE);
     c.run(app, choose("Documents", "100") + SETTLE + "snap hundred\n");
     assertEquals(TypesTab.Sample.of(100), tab(app).sample);
-    assertEquals(100, tab(app).step.read());
+    assertTrue(text(app).contains("From 100 documents."), text(app));
     assertFalse(text(app).contains("note"), text(app));
 
     c.run(app, """
@@ -205,7 +205,7 @@ class DocumentTypesTabTest {
         app.state().settings.typeScript().objectIds());
 
     c.run(app, choose("Documents", "All") + SETTLE + SETTLE);
-    assertEquals(1_200, tab(app).step.read());
+    assertTrue(text(app).contains("From 1,200 documents."), text(app));
     assertTrue(text(app).contains("note?: string;"), text(app));
   }
 }
