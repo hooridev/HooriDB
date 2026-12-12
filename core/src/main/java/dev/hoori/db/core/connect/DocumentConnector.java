@@ -10,10 +10,6 @@ import dev.hoori.db.core.driver.LoadedDriver;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 /**
  * Connects to a server of documents through its driver, as {@link Connector} does to a server of
@@ -21,9 +17,6 @@ import java.util.concurrent.TimeoutException;
  * password.
  */
 public final class DocumentConnector {
-
-  // Beyond the time limit, the driver's own timeouts have this long to report first.
-  private static final Duration GRACE = Duration.ofSeconds(1);
 
   /** The server's code of a login that failed. */
   static final int AUTHENTICATION_FAILED = 18;
@@ -83,24 +76,21 @@ public final class DocumentConnector {
     if (!problems.isEmpty()) {
       throw new ConnectionException(problems);
     }
-    if (Thread.currentThread().isInterrupted()) {
-      throw cancelled();
-    }
+    Opening.checkInterrupted();
     var target = target(profile, timeout);
     var secret = password.clone();
     var database = profile.database().isEmpty() ? null : profile.database();
-    var result = new CompletableFuture<Opened>();
-    var worker = Thread.ofVirtual()
-        .name("connect " + profile.provider().displayName())
-        .start(() -> open(driver, target, secret, database, close, result));
-    var opened = await(result, worker, timeout.plus(GRACE), password);
-    if (Thread.currentThread().isInterrupted()) {
-      if (!close) {
-        closeAside(opened.client());
-      }
-      throw cancelled();
-    }
-    return opened;
+    var opening = new Opening<Opened>(
+        opened -> {
+          if (!close) {
+            closeAside(opened.client());
+          }
+        },
+        thrown -> failure(thrown, password));
+    return opening.run(
+        profile.provider(),
+        timeout,
+        result -> open(driver, target, secret, database, close, result));
   }
 
   // On the worker: opens the client, reads the server's version and completes the result, closing
@@ -126,9 +116,7 @@ public final class DocumentConnector {
       } else if (result.complete(opened)) {
         client = null;
       }
-    } catch (Throwable e) {
-      // Throwable, not Exception: an Error of the driver, such as a LinkageError of its classes,
-      // would end the worker silently and leave the caller waiting out the time limit.
+    } catch (Exception e) {
       result.completeExceptionally(e);
     } finally {
       Arrays.fill(secret, '\0');
@@ -138,42 +126,9 @@ public final class DocumentConnector {
     }
   }
 
-  // The worker's result, or the failure it ended with, in words without the password.
-  private static Opened await(
-      CompletableFuture<Opened> result, Thread worker, Duration limit, char[] password)
-      throws ConnectionException {
-    try {
-      return result.get(limit.toMillis(), TimeUnit.MILLISECONDS);
-    } catch (InterruptedException _) {
-      abandon(result, worker);
-      Thread.currentThread().interrupt();
-      throw cancelled();
-    } catch (TimeoutException _) {
-      abandon(result, worker);
-      throw new ConnectionException(Failure.TIMED_OUT, "", null);
-    } catch (ExecutionException e) {
-      if (Thread.currentThread().isInterrupted()) {
-        throw cancelled();
-      }
-      throw failure(e.getCause(), password);
-    }
-  }
-
-  // What arrives from now on is closed by the worker, and what arrived just before here, on a
-  // thread of its own: closing may wait for a server that no longer answers.
-  private static void abandon(CompletableFuture<Opened> result, Thread worker) {
-    if (!result.cancel(false) && result.state() == Future.State.SUCCESS) {
-      closeAside(result.resultNow().client());
-    }
-    worker.interrupt();
-  }
-
+  // Closing may wait for a server that no longer answers.
   private static void closeAside(DocumentClient client) {
     Thread.ofVirtual().name("close an abandoned connection").start(client::close);
-  }
-
-  private static ConnectionException cancelled() {
-    return new ConnectionException(Failure.CANCELLED, "", null);
   }
 
   // Without making a String of the password, which could not be wiped.

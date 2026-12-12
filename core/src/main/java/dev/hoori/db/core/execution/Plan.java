@@ -36,7 +36,7 @@ public final class Plan {
   public static final Duration EXPLAIN_LIMIT = Duration.ofSeconds(30);
 
   // Why a change is not planned, as the server refuses to plan it in a read-only transaction.
-  private static final String CHANGE =
+  private static final String CHANGE_WARNING =
       "The server plans a change only outside a read-only transaction";
 
   private Plan() {}
@@ -122,7 +122,7 @@ public final class Plan {
       }
       if (readOnly) {
         throw QueryException.of(
-            QueryException.Failure.OTHER, CHANGE + ", and the connection is read-only");
+            QueryException.Failure.OTHER, CHANGE_WARNING + ", and the connection is read-only");
       }
       return change(connection, provider, version, database, sql, writes.get());
     }
@@ -144,7 +144,7 @@ public final class Plan {
       if (found(connection, provider, writes)) {
         throw QueryException.of(
             QueryException.Failure.OTHER,
-            CHANGE
+            CHANGE_WARNING
                 + ", where planning may run a stored function, a view of another user or a"
                 + " sequence, whose writes a rollback does not undo");
       }
@@ -197,8 +197,8 @@ public final class Plan {
         provider,
         Purpose.ESTIMATE,
         explain,
-        text -> Outcome.rows(1),
-        () -> query(connection, provider, explain, limit, rows -> {
+        _ -> Outcome.rows(1),
+        () -> Query.query(connection, provider, explain, limit, rows -> {
           var text = new StringBuilder();
           while (rows.next()) {
             if (!text.isEmpty()) {
@@ -258,7 +258,7 @@ public final class Plan {
         provider,
         Purpose.ESTIMATE,
         sql,
-        done -> Outcome.DONE,
+        _ -> Outcome.DONE,
         () -> Query.within(connection, provider, Query.GRACE, () -> execute(connection, sql)));
   }
 
@@ -285,8 +285,8 @@ public final class Plan {
         provider,
         Purpose.ESTIMATE,
         sql,
-        calls -> Outcome.rows(calls ? 1 : 0),
-        () -> query(connection, provider, sql, ResultSet::next));
+        calls -> Outcome.rows(calls.booleanValue() ? 1 : 0),
+        () -> Query.query(connection, provider, sql, LIMIT, ResultSet::next));
   }
 
   private static Void execute(Connection connection, String sql) throws SQLException {
@@ -294,36 +294,6 @@ public final class Plan {
       statement.execute(sql);
     }
     return null;
-  }
-
-  // The text as a plain query, read so, given up after limit by the driver's own timeout.
-  private static <T> T query(
-      Connection connection, Provider provider, String sql, Query.Result<T> result)
-      throws QueryException {
-    return query(connection, provider, sql, LIMIT, result);
-  }
-
-  private static <T> T query(
-      Connection connection, Provider provider, String sql, Duration limit, Query.Result<T> result)
-      throws QueryException {
-    try (var statement = connection.createStatement()) {
-      statement.setEscapeProcessing(false);
-      if (!limit.isZero() && !limit.isNegative()) {
-        statement.setQueryTimeout((int) limit.toSeconds());
-      }
-      return Query.run(
-          connection,
-          provider,
-          statement::cancel,
-          () -> {
-            try (var rows = statement.executeQuery(sql)) {
-              return result.read(rows);
-            }
-          },
-          value -> false);
-    } catch (SQLException e) {
-      throw Query.failure(connection, provider, e);
-    }
   }
 
   private static OptionalLong explain(Connection connection, Provider provider, String sql)
@@ -335,6 +305,7 @@ public final class Plan {
         Purpose.ESTIMATE,
         explain,
         rows -> Outcome.rows(rows.isPresent() ? 1 : 0),
-        () -> query(connection, provider, explain, rows -> plan.rows(rows, sql, provider)));
+        () -> Query.query(
+            connection, provider, explain, LIMIT, rows -> plan.rows(rows, sql, provider)));
   }
 }

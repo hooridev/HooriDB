@@ -194,13 +194,13 @@ class ConnectorServerTest {
       try {
         var e = assertThrows(
             ConnectionException.class,
-            () -> Connector.await(
-                CompletableFuture.completedFuture(opened),
-                Thread.ofVirtual().unstarted(() -> {}),
-                TIMEOUT,
-                thrown -> {
+            () -> new Opening<Opened>(Connector::discard, thrown -> {
                   throw new AssertionError(thrown);
-                }));
+                })
+                .await(
+                    CompletableFuture.completedFuture(opened),
+                    Thread.ofVirtual().unstarted(() -> {}),
+                    TIMEOUT));
         assertEquals(Failure.CANCELLED, e.failure());
       } finally {
         Thread.interrupted();
