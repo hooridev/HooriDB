@@ -26,6 +26,8 @@ import com.rethinkj.ui.kit.Select;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
+import dev.hoori.db.app.MonitorPage.Kind;
+import dev.hoori.db.app.MonitorPage.Problem;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.monitor.Block;
 import dev.hoori.db.core.monitor.Counter;
@@ -33,19 +35,14 @@ import dev.hoori.db.core.monitor.Credentials;
 import dev.hoori.db.core.monitor.ServerSession;
 import dev.hoori.db.core.monitor.ServerVariable;
 import dev.hoori.db.core.query.QueryException;
-import java.time.Instant;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.EnumMap;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 /**
  * What a server does now, in a tab of its connection: the sessions of its clients, its variables,
@@ -60,52 +57,12 @@ import java.util.UUID;
  */
 final class MonitorTab implements Tab {
 
-  /**
-   * Why the view could not be read, in words for the user.
-   *
-   * @param lasting whether it stays until the user acts, as a lost connection or a refusal, which
-   *     a callout says; a passing one, where the view shows what it read before, its status line
-   */
-  record Problem(String title, String text, boolean lasting) {
-
-    Problem(String title, String text) {
-      this(title, text, false);
-    }
-  }
-
-  /** What the tab shows of the server. */
-  enum View {
-    SESSIONS("Sessions", "sessions"),
-    VARIABLES("Variables", "variables"),
-    STATUS("Status", "status counters"),
-    LOCKS("Locks", "locks");
-
-    final String title;
-    final String what;
-
-    View(String title, String what) {
-      this.title = title;
-      this.what = what;
-    }
-  }
-
-  static final List<View> VIEWS = List.of(View.values());
+  private static final String REFRESH_LABEL = "Refresh";
 
   /** How long, in seconds, a read at the interval runs before it shows that it is busy. */
-  static final double SLOW = 0.5;
+  private static final double SLOW = 0.5;
 
   private static final Format<LocalTime> TIME = Format.time(0);
-
-  /** What a read of a view gave. */
-  private sealed interface Got {}
-
-  private record Sessions(List<ServerSession> sessions) implements Got {}
-
-  private record Variables(List<ServerVariable> variables) implements Got {}
-
-  private record Status(List<Counter> counters) implements Got {}
-
-  private record Locks(Optional<List<Block>> blocks) implements Got {}
 
   /** What can be done to a session, after a question. */
   enum Action {
@@ -124,28 +81,45 @@ final class MonitorTab implements Tab {
   }
 
   /** The question before an action on a session, as it was when asked. */
-  record Asked(Action action, ServerSession session) {}
+  record Asked(Action action, ServerSession session) {
+    String response(boolean found) {
+      if (found) {
+        return action.requested + " requested for session " + session.id();
+      }
+      return SESSION
+          + session.id()
+          + (action == Action.CANCEL
+              ? " had ended or runs something else now"
+              : " had ended already");
+    }
+
+    Problem refusal(Exception error, String detail) {
+      if (error instanceof QueryException q
+          && q.failure() == QueryException.Failure.ACCESS_DENIED) {
+        detail = "The server does not let this user do that to session " + session.id() + "."
+            + (detail.isEmpty() ? "" : "\n" + detail);
+      }
+      return new Problem(action == Action.CANCEL ? "Not cancelled" : "Not ended", detail);
+    }
+  }
 
   final UUID id;
   final Refresh refresh;
-  View view = View.SESSIONS;
-  List<ServerSession> sessions = List.of();
-  List<ServerVariable> variables; // null until read
-  List<Counter> counters; // null until read
-  Optional<List<Block>> blocks; // null until read; empty where the server does not tell
-  private final Map<View, Instant> updated = new EnumMap<>(View.class); // the last read of each
-  private final Set<View> denied = EnumSet.noneOf(View.class); // refused: read only by hand
-  private final Map<View, MonitorGrids.GridState> grids = new EnumMap<>(View.class);
+  final MonitorPage<ServerSession> sessions =
+      new MonitorPage<>(Kind.SESSIONS, DataGrid.Mode.ROWS, MonitorGrids::sessionColumns);
+  final MonitorPage<ServerVariable> variables =
+      new MonitorPage<>(Kind.VARIABLES, DataGrid.Mode.CELLS, MonitorGrids::variableColumns);
+  final MonitorPage<Counter> status =
+      new MonitorPage<>(Kind.STATUS, DataGrid.Mode.CELLS, MonitorGrids::counterColumns);
+  final MonitorPage<Block> locks =
+      new MonitorPage<>(Kind.LOCKS, DataGrid.Mode.ROWS, MonitorGrids::lockColumns);
+  private final List<MonitorPage<?>> pages = List.of(sessions, variables, status, locks);
+  private MonitorPage<?> page = sessions;
   Lane.Asked reading; // the read under way, or null
   private boolean loud; // whether the read under way shows that it is busy
   private int reads; // counts the reads, so that the timer of one before does nothing
-  private final Map<View, Problem> problems = new EnumMap<>(View.class); // why a read failed
   Problem disconnected; // why the monitor's own connection is gone, or null
   String said; // what the tab says for a while in its status line; or null
-  final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.ROWS);
-  final DataGrid.Selection variableSelection = new DataGrid.Selection(DataGrid.Mode.CELLS);
-  final DataGrid.Selection statusSelection = new DataGrid.Selection(DataGrid.Mode.CELLS);
-  final DataGrid.Selection lockSelection = new DataGrid.Selection(DataGrid.Mode.ROWS);
   final Menu.State intervals = new Menu.State();
   final Menu.State menu = new Menu.State(); // the sessions' context menu
   final Menu.State lockMenu = new Menu.State(); // the locks' context menu
@@ -157,7 +131,6 @@ final class MonitorTab implements Tab {
   private String selected; // the id of the session selected, which a read keeps selected
   private String selectedStart; // and its start, null where not known yet, as from the locks
   private boolean went; // the selection came from the locks, so a read that misses it says so
-  private boolean listed; // the sessions were read on the session the monitor has now
   private int says;
   private Lane lane; // the monitor's own session, or null while it has none
   private char[] password; // a copy, for masking it where a statement holds it; wiped as it ends
@@ -193,19 +166,9 @@ final class MonitorTab implements Tab {
       }
       lane = session.lane();
       password = session.password();
-      sessions = List.of();
-      variables = null;
-      counters = null;
-      blocks = null;
-      updated.clear();
-      denied.clear();
+      pages.forEach(MonitorPage::reset);
       selected = null;
       selectedStart = null;
-      selection.clear();
-      variableSelection.clear();
-      statusSelection.clear();
-      lockSelection.clear();
-      problems.clear();
       disconnected = null;
       refused = null;
     }
@@ -244,37 +207,30 @@ final class MonitorTab implements Tab {
     }
     due = false;
     refresh.stop();
-    var live = s.catalog.live(id);
-    var of = view;
-    loud = byHand || !updated.containsKey(of) && !problems.containsKey(of);
+    loud = byHand || !page.loaded() && page.problem() == null;
     int at = ++reads;
     if (!loud) {
       s.app.after(SLOW, () -> loud |= reads == at && reading != null);
     }
-    reading = lane.ask(
+    reading = switch (page.kind) {
+      case SESSIONS -> request(s, link -> link.monitor().sessions(), list -> show(s, list));
+      case VARIABLES -> request(s, link -> link.monitor().variables(), variables::received);
+      case STATUS -> request(s, link -> link.monitor().status(), status::received);
+      case LOCKS -> request(s, link -> link.monitor().locks(), locks::receivedIfSupported);
+    };
+  }
+
+  private <T> Lane.Asked request(State s, Lane.Call<T> call, Consumer<T> receive) {
+    var live = s.catalog.live(id);
+    var of = page;
+    return lane.ask(
         s.app,
-        "read the " + of.what,
+        "read the " + of.kind.what,
         Lane.Priority.VIEW,
-        link -> {
-          var monitor = link.monitor();
-          return switch (of) {
-            case SESSIONS -> new Sessions(monitor.sessions());
-            case VARIABLES -> new Variables(monitor.variables());
-            case STATUS -> new Status(monitor.status());
-            case LOCKS -> new Locks(monitor.locks());
-          };
-        },
-        got -> {
+        call,
+        result -> {
           reading = null;
-          problems.remove(of);
-          denied.remove(of);
-          updated.put(of, Instant.now());
-          switch ((Got) got) {
-            case Sessions x -> show(s, x.sessions());
-            case Variables x -> variables = x.variables();
-            case Status x -> counters = x.counters();
-            case Locks x -> blocks = x.blocks();
-          }
+          receive.accept(result);
           next(s);
         },
         error -> {
@@ -307,7 +263,7 @@ final class MonitorTab implements Tab {
 
   /** Why the view cannot be read now: the monitor's connection gone, or its last read failed. */
   Problem problem() {
-    return disconnected != null ? disconnected : problems.get(view);
+    return disconnected != null ? disconnected : page.problem();
   }
 
   /**
@@ -319,12 +275,10 @@ final class MonitorTab implements Tab {
     for (var session : read) {
       shown.add(session.withStatement(Credentials.without(session.statement(), password)));
     }
-    var before = shownSessions(s.theme);
-    var several = rows(selection, before.size());
-    sessions = List.copyOf(shown);
-    listed = true;
-    keepSelection(
-        s, several == null ? List.of() : several.stream().map(before::get).toList());
+    var before = sessions.shown(s.theme);
+    var several = sessions.selectedRows(before);
+    sessions.received(shown);
+    keepSelection(s, several);
     went = false;
     if (asked != null) {
       var why = changed(asked);
@@ -353,8 +307,7 @@ final class MonitorTab implements Tab {
    */
   private String changed(Asked asked) {
     var was = asked.session();
-    int at = indexOf(was.id());
-    var now = at < 0 ? null : sessions.get(at);
+    var now = findSession(was.id());
     if (now == null || !now.started().equals(was.started())) {
       return SESSION + was.id() + " has ended";
     }
@@ -379,22 +332,18 @@ final class MonitorTab implements Tab {
    * act. One gone to from the locks is selected, the filters that would hide it let go.
    */
   private void keepSelection(State s, List<ServerSession> was) {
-    var now = shownSessions(s.theme).stream().map(MonitorGrids::key).toList();
+    var now = sessions.shown(s.theme).stream().map(MonitorGrids::key).collect(Collectors.toSet());
     if (was.size() > 1 && !was.stream().map(MonitorGrids::key).allMatch(now::contains)) {
-      selection.clear();
+      sessions.selection.clear();
     }
     // The same session, by its id and its start, as a server may give the id to another.
-    int at = indexOf(selected);
-    if (at >= 0 && selectedStart != null && !sessions.get(at).started().equals(selectedStart)) {
-      at = -1;
-    }
-    if (at >= 0 && !went && !now.contains(MonitorGrids.key(sessions.get(at)))) {
-      at = -1;
-    }
-    if (at >= 0) {
-      selectedStart = sessions.get(at).started();
-      if (went || selection.isEmpty()) {
-        select(s, sessions.get(at));
+    var current = findSession(selected);
+    if (current != null
+        && (selectedStart == null || current.started().equals(selectedStart))
+        && (went || now.contains(MonitorGrids.key(current)))) {
+      selectedStart = current.started();
+      if (went || sessions.selection.isEmpty()) {
+        select(s, current);
       }
     } else if (selected != null) {
       if (went) {
@@ -402,27 +351,30 @@ final class MonitorTab implements Tab {
       }
       selected = null;
       selectedStart = null;
-      selection.clear();
+      sessions.selection.clear();
     }
   }
 
   /** Selects the session, as read last, where the grid shows it; filters that hide it go. */
   private void select(State s, ServerSession session) {
-    int row = shownSessions(s.theme).indexOf(session);
+    int row = sessions.shown(s.theme).indexOf(session);
     if (row < 0) {
-      grid(View.SESSIONS).filters = List.of();
-      row = shownSessions(s.theme).indexOf(session);
+      sessions.grid.filters = List.of();
+      row = sessions.shown(s.theme).indexOf(session);
     }
-    selection.select(row, Math.max(0, selection.column()));
+    sessions.selection.select(row, Math.max(0, sessions.selection.column()));
   }
 
-  private int indexOf(String session) {
-    for (int i = 0; session != null && i < sessions.size(); i++) {
-      if (sessions.get(i).id().equals(session)) {
-        return i;
+  private ServerSession findSession(String sessionId) {
+    if (sessionId == null) {
+      return null;
+    }
+    for (var session : sessions.rows()) {
+      if (session.id().equals(sessionId)) {
+        return session;
       }
     }
-    return -1;
+    return null;
   }
 
   /** Whether the failure says that the monitor's connection is gone. */
@@ -433,7 +385,7 @@ final class MonitorTab implements Tab {
                 || q.failure() == QueryException.Failure.ABORTED);
   }
 
-  private void failed(State s, Exception error, Live live, View of) {
+  private void failed(State s, Exception error, Live live, MonitorPage<?> of) {
     var detail = CatalogTree.words(live, detail(error));
     if (lost(error)) {
       closeSession(s);
@@ -444,35 +396,8 @@ final class MonitorTab implements Tab {
           true);
       return;
     }
-    var problem = switch (error) {
-      case QueryException q
-      when q.failure() == QueryException.Failure.ACCESS_DENIED -> {
-        denied.add(of);
-        yield new Problem(
-            "Access denied",
-            "The server does not let this user see its " + of.what + "."
-                + (detail.isEmpty() ? "" : "\n" + detail),
-            true);
-      }
-      case QueryException q
-      when q.failure() == QueryException.Failure.CANCELLED ->
-        new Problem("Cancelled", "The server cancelled the read.");
-      default -> new Problem("Could not be read", detail);
-    };
-    problems.put(of, problem);
+    of.failed(error, detail);
     next(s);
-  }
-
-  /**
-   * Whether the view shown is read again at the interval: not the variables, nor locks where the
-   * server does not tell them.
-   */
-  private boolean repeats() {
-    return switch (view) {
-      case SESSIONS, STATUS -> true;
-      case VARIABLES -> false;
-      case LOCKS -> blocks == null || blocks.isPresent();
-    };
   }
 
   /**
@@ -480,7 +405,7 @@ final class MonitorTab implements Tab {
    * question is open.
    */
   private void next(State s) {
-    if (repeats() && !denied.contains(view) && asked == null) {
+    if (page.repeats() && asked == null) {
       refresh.next(s.app, () -> tick(s));
     }
   }
@@ -489,18 +414,18 @@ final class MonitorTab implements Tab {
    * Shows the view, read at once where it repeats or was not read yet; what was read for another
    * is given up. Without a session, the tab keeps saying why, with what the user can do.
    */
-  void show(State s, View next) {
-    if (next == view) {
+  private void show(State s, MonitorPage<?> next) {
+    if (next == page) {
       return;
     }
-    view = next;
+    page = next;
     refresh.stop();
     abandon(s, "the view changed");
     if (lane == null) {
       return;
     }
     // A view the server refused is read again only by hand.
-    if (!denied.contains(next) && (repeats() || !updated.containsKey(next))) {
+    if (next.readOnShow()) {
       read(s, false);
     }
   }
@@ -509,14 +434,14 @@ final class MonitorTab implements Tab {
   void goTo(State s, String session) {
     selected = session;
     went = true;
-    int at = indexOf(session);
-    selectedStart = at < 0 ? null : sessions.get(at).started();
-    if (at >= 0) {
-      select(s, sessions.get(at));
+    var current = findSession(session);
+    selectedStart = current == null ? null : current.started();
+    if (current != null) {
+      select(s, current);
     } else {
-      selection.clear();
+      sessions.selection.clear();
     }
-    show(s, View.SESSIONS);
+    show(s, sessions);
   }
 
   private static String detail(Exception error) {
@@ -566,19 +491,15 @@ final class MonitorTab implements Tab {
     }
   }
 
-  /** The session selected, as read last; null for none. */
-  ServerSession selected() {
-    int at = indexOf(selected);
-    return at < 0 ? null : sessions.get(at);
-  }
-
   /**
    * The session an action acts on: the one the selection holds, by its id and start, also before
    * the grid moved the selection to where a read put it, in a list read on the monitor's session
    * now; null for none.
    */
   ServerSession chosen() {
-    return listed && lane != null && selection.rowCount() == 1 ? selected() : null;
+    return sessions.loaded() && lane != null && sessions.selection.rowCount() == 1
+        ? findSession(selected)
+        : null;
   }
 
   /**
@@ -619,7 +540,7 @@ final class MonitorTab implements Tab {
       decline();
       return;
     }
-    if (view != View.SESSIONS) {
+    if (page != sessions) {
       decline();
       return;
     }
@@ -646,13 +567,7 @@ final class MonitorTab implements Tab {
           acting = null;
           doing = null;
           // The servers answer once they have passed the request on, before the work stops.
-          say(
-              s,
-              found
-                  ? what.action().requested + " requested for session " + session.id()
-                  : what.action() == Action.CANCEL
-                      ? SESSION + session.id() + " had ended or runs something else now"
-                      : SESSION + session.id() + " had ended already");
+          say(s, what.response(found));
           read(s, false);
         },
         error -> {
@@ -662,17 +577,11 @@ final class MonitorTab implements Tab {
             return;
           }
           if (lost(error)) {
-            failed(s, error, live, view);
+            failed(s, error, live, page);
             return;
           }
           var detail = CatalogTree.words(live, detail(error));
-          refused = new Problem(
-              what.action() == Action.CANCEL ? "Not cancelled" : "Not ended",
-              error instanceof QueryException q
-                      && q.failure() == QueryException.Failure.ACCESS_DENIED
-                  ? "The server does not let this user do that to session " + session.id() + "."
-                      + (detail.isEmpty() ? "" : "\n" + detail)
-                  : detail);
+          refused = what.refusal(error, detail);
           read(s, false);
         });
   }
@@ -704,9 +613,8 @@ final class MonitorTab implements Tab {
   private void closeSession(State s) {
     refresh.stop();
     due = false;
-    listed = false;
     abandon(s, "the monitor's connection closed");
-    problems.clear();
+    pages.forEach(MonitorPage::clearProblem);
     if (acting != null) {
       acting.cancel();
       acting = null;
@@ -733,21 +641,7 @@ final class MonitorTab implements Tab {
   public void close() {
     closed = true;
     closeSession(state);
-    sessions = List.of();
-  }
-
-  // The rows that the selection holds, each once; null where one is not among the items.
-  private static Set<Integer> rows(DataGrid.Selection chosen, int items) {
-    var rows = new TreeSet<Integer>();
-    for (var range : chosen.ranges()) {
-      if (range.top() < 0 || range.bottom() >= items) {
-        return null;
-      }
-      for (int row = range.top(); row <= range.bottom(); row++) {
-        rows.add(row);
-      }
-    }
-    return rows;
+    pages.forEach(MonitorPage::reset);
   }
 
   // The view
@@ -763,17 +657,17 @@ final class MonitorTab implements Tab {
     boolean can = lane != null;
     // The view's switch at the start, so that it stays in place while the actions change by view.
     var actions = new ArrayList<El>();
-    actions.add(Segmented.segmented(VIEWS, view, v -> v.title, v -> show(s, v))
+    actions.add(Segmented.segmented(pages, page, v -> v.kind.title, v -> show(s, v))
         .key("view")
         .label("Show"));
     actions.add(Card.spacer());
-    if (view == View.SESSIONS) {
+    if (page == sessions) {
       actions.add(action(Action.CANCEL, Symbol.DISMISS_CIRCLE).key("cancel-statement"));
       actions.add(action(Action.END, Symbol.PROHIBITED).key("end-session"));
     }
     actions.add(button(
             SECONDARY,
-            "Refresh",
+            REFRESH_LABEL,
             can ? () -> read(s) : null,
             Button.options()
                 .icon(Symbol.ARROW_CLOCKWISE)
@@ -800,14 +694,14 @@ final class MonitorTab implements Tab {
                   Callout.options().text(refused.text()).onClose(() -> refused = null))
               .key("refused")));
     }
-    if (updated.containsKey(view)) {
+    if (page.loaded()) {
       content.child(shown(s, app));
     } else if (reading != null && problem() == null) {
-      content.child(Skeletons.grid("Reading the " + view.what).key("reading"));
+      content.child(Skeletons.grid("Reading the " + page.kind.what).key("reading"));
     } else {
       content.child(col().grow(1).key("nothing"));
     }
-    El count = Label.label(Label.Variant.MUTED, count(t)).key("count").ellipsis();
+    El count = Label.label(Label.Variant.MUTED, page.count(t)).key("count").ellipsis();
     return content.child(Card.footer(count, footer(s, t)).key("footer"));
   }
 
@@ -821,7 +715,7 @@ final class MonitorTab implements Tab {
       end.add(Badge.badge("Paused", Badge.options().kind(Badge.Kind.WARNING).icon(Symbol.PAUSE))
           .key("paused"));
     }
-    var at = updated.get(view);
+    var at = page.updated();
     var problem = problem();
     if (problem != null && !problem.lasting() && at != null && lane != null) {
       // A read that failed where the view shows what it read before: the grid stays in place.
@@ -845,7 +739,12 @@ final class MonitorTab implements Tab {
           .minSize(5 * t.size().control(), 0)
           .key("read-status"));
     }
-    var off = scheduleOff();
+    addSchedule(s, t, end);
+    return end.toArray(El[]::new);
+  }
+
+  private void addSchedule(State s, Theme t, List<El> end) {
+    var off = lane == null ? "The monitor is not connected" : page.scheduleOff();
     El interval = Select.select(
             Refresh.INTERVALS,
             refresh.interval,
@@ -864,87 +763,21 @@ final class MonitorTab implements Tab {
         .key("pause");
     end.add(off == null ? interval : Tooltip.tooltip(interval, off));
     end.add(off == null ? pause : Tooltip.tooltip(pause, off));
-    return end.toArray(El[]::new);
-  }
-
-  /** Why the view is not read at an interval, which turns its controls off; null where it is. */
-  private String scheduleOff() {
-    if (lane == null) {
-      return "The monitor is not connected";
-    }
-    if (view == View.VARIABLES) {
-      return "The variables are read when shown first and by Refresh";
-    }
-    if (denied.contains(view)) {
-      return "The server refused the " + view.what + ": they are read again by Refresh";
-    }
-    if (view == View.LOCKS && blocks != null && blocks.isEmpty()) {
-      return "The server does not tell who holds a lock";
-    }
-    return null;
-  }
-
-  /** How many the view shows, as "4 sessions" or "12 of 312 variables". */
-  private String count(Theme t) {
-    if (!updated.containsKey(view)) {
-      return "";
-    }
-    return switch (view) {
-      case SESSIONS -> count(shownSessions(t).size(), sessions.size(), "session", "sessions");
-      case VARIABLES -> count(shownVariables(t).size(), variables.size(), "variable", "variables");
-      case STATUS -> count(shownCounters(t).size(), counters.size(), "counter", "counters");
-      case LOCKS ->
-        blocks.isEmpty() ? "" : count(shownBlocks(t).size(), blocks.get().size(), "wait", "waits");
-    };
-  }
-
-  private static String count(int shown, int all, String one, String many) {
-    var of = shown == all ? "" : String.format(Locale.ROOT, "%,d of ", shown);
-    return of + String.format(Locale.ROOT, "%,d %s", all, all == 1 ? one : many);
-  }
-
-  // What each grid shows: the rows its filters keep, in the order of its sort keys.
-
-  private List<ServerSession> shownSessions(Theme t) {
-    var grid = grid(View.SESSIONS);
-    return grid.arranged(sessions, table -> MonitorGrids.sessionColumns(table, grid, t));
-  }
-
-  private List<ServerVariable> shownVariables(Theme t) {
-    var grid = grid(View.VARIABLES);
-    return grid.arranged(variables, table -> MonitorGrids.variableColumns(table, grid, t));
-  }
-
-  private List<Counter> shownCounters(Theme t) {
-    var grid = grid(View.STATUS);
-    return grid.arranged(counters, table -> MonitorGrids.counterColumns(table, grid, t));
-  }
-
-  private List<Block> shownBlocks(Theme t) {
-    var grid = grid(View.LOCKS);
-    return grid.arranged(blocks.orElseThrow(), table -> MonitorGrids.lockColumns(table, grid, t));
-  }
-
-  private MonitorGrids.GridState grid(View of) {
-    return grids.computeIfAbsent(of, v -> new MonitorGrids.GridState());
   }
 
   /** The view as read. */
   private El shown(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
-    var of = view;
-    return switch (of) {
+    return switch (page.kind) {
       case SESSIONS -> {
-        var shown = shownSessions(t);
+        var shown = sessions.shown(t);
         yield MonitorGrids.sessions(
             shown,
-            grid(of),
-            selection,
+            sessions.grid,
+            sessions.selection,
             () -> {
               // The one row the selection holds, which a read keeps by its id and start.
-              var rows = rows(selection, shown.size());
-              var at =
-                  rows != null && rows.size() == 1 ? shown.get(rows.iterator().next()) : null;
+              var at = sessions.onlySelected(shown);
               selected = at == null ? null : at.id();
               selectedStart = at == null ? null : at.started();
               went = false;
@@ -953,10 +786,11 @@ final class MonitorTab implements Tab {
             menuItems(s),
             app);
       }
-      case VARIABLES -> MonitorGrids.variables(shownVariables(t), grid(of), variableSelection, app);
-      case STATUS -> MonitorGrids.status(shownCounters(t), grid(of), statusSelection, app);
+      case VARIABLES ->
+        MonitorGrids.variables(variables.shown(t), variables.grid, variables.selection, app);
+      case STATUS -> MonitorGrids.status(status.shown(t), status.grid, status.selection, app);
       case LOCKS -> {
-        if (blocks.isEmpty()) {
+        if (locks.unsupported()) {
           yield EmptyState.emptyState(
                   Symbol.INFO,
                   "No lock information",
@@ -964,7 +798,7 @@ final class MonitorTab implements Tab {
                   null)
               .key("no-locks");
         }
-        if (blocks.get().isEmpty()) {
+        if (locks.rows().isEmpty()) {
           yield EmptyState.emptyState(
                   Symbol.LOCK_OPEN,
                   "No session waits for a lock",
@@ -973,11 +807,11 @@ final class MonitorTab implements Tab {
                   null)
               .key("no-locks");
         }
-        var shown = shownBlocks(t);
+        var shown = locks.shown(t);
         yield MonitorGrids.locks(
             shown,
-            grid(of),
-            lockSelection,
+            locks.grid,
+            locks.selection,
             row -> goTo(s, shown.get(row).blocking()),
             lockMenu,
             lockItems(s, shown),
@@ -992,7 +826,7 @@ final class MonitorTab implements Tab {
       boolean connecting = s.catalog.active(id);
       var lost = s.catalog.lost(id);
       String text = lost != null ? CatalogTree.why(lost) : "Its connection is closed.";
-      if (updated.containsKey(view)) {
+      if (page.loaded()) {
         text += " What shows was read before, and may have changed since.";
       }
       return Callout.callout(
@@ -1004,7 +838,7 @@ final class MonitorTab implements Tab {
               : new El[] {button(SECONDARY, "Connect", () -> s.catalog.connect(s, id))});
     }
     var problem = problem();
-    if (problem == null || !problem.lasting() && updated.containsKey(view) && lane != null) {
+    if (problem == null || !problem.lasting() && page.loaded() && lane != null) {
       return null; // a passing failure shows in the status line, where the view has rows
     }
     return Callout.callout(
@@ -1028,7 +862,7 @@ final class MonitorTab implements Tab {
         Button.options()
             .icon(icon)
             .state(doing == action ? Button.State.BUSY : Button.State.READY));
-    var why = selection.rowCount() > 1 ? "Select one session" : why(action, session);
+    var why = sessions.selection.rowCount() > 1 ? "Select one session" : why(action, session);
     return why == null ? button : Tooltip.tooltip(button, why);
   }
 
@@ -1067,10 +901,7 @@ final class MonitorTab implements Tab {
             + "\n\nThe server stops the statement; the session stays connected.";
       case END ->
         who + (session.state().isEmpty() ? "" : ", " + session.state())
-            + (session.statement().isEmpty()
-                ? "."
-                : (session.operation().isEmpty() ? ", ran last:\n" : ", runs:\n")
-                    + brief(session.statement()))
+            + lastStatement(session)
             + "\n\nThe server closes its connection and rolls back what it did not commit.";
     };
     return Dialog.dialog(
@@ -1091,21 +922,35 @@ final class MonitorTab implements Tab {
         .key("monitor-question");
   }
 
-  /** At most {@link #BRIEF} characters of the statement, as a question names it. */
-  static String brief(String statement) {
-    return statement.length() <= BRIEF ? statement : statement.substring(0, BRIEF) + "…";
+  private static String lastStatement(ServerSession session) {
+    if (session.statement().isEmpty()) {
+      return ".";
+    }
+    return (session.operation().isEmpty() ? ", ran last:\n" : ", runs:\n")
+        + brief(session.statement());
   }
 
-  static final int BRIEF = 400;
+  /** At most {@link #PREVIEW_LIMIT} characters of the statement, as a question names it. */
+  private static String brief(String statement) {
+    return statement.length() <= PREVIEW_LIMIT
+        ? statement
+        : statement.substring(0, PREVIEW_LIMIT) + "…";
+  }
+
+  private static final int PREVIEW_LIMIT = 400;
 
   private static final String SESSION = "Session ";
+
+  private Menu.Item refreshItem(State s) {
+    return Menu.item(REFRESH_LABEL, lane == null ? null : () -> read(s))
+        .icon(Symbol.ARROW_CLOCKWISE);
+  }
 
   /** The sessions' context menu, of the one session chosen. */
   private List<Menu.Item> menuItems(State s) {
     var session = doing != null ? null : chosen();
     var items = new ArrayList<Menu.Item>();
-    items.add(
-        Menu.item("Refresh", lane == null ? null : () -> read(s)).icon(Symbol.ARROW_CLOCKWISE));
+    items.add(refreshItem(s));
     items.add(Menu.separator());
     items.add(Menu.item(
             Action.CANCEL.title + "…",
@@ -1125,12 +970,11 @@ final class MonitorTab implements Tab {
 
   /** The locks' context menu, of the one wait selected. */
   private List<Menu.Item> lockItems(State s, List<Block> shown) {
-    var rows = rows(lockSelection, shown.size());
-    var block = rows != null && rows.size() == 1 ? shown.get(rows.iterator().next()) : null;
+    var block = locks.onlySelected(shown);
     return List.of(
         Menu.item("Go to blocking session", block == null ? null : () -> goTo(s, block.blocking()))
             .icon(Symbol.ARROW_RIGHT),
         Menu.separator(),
-        Menu.item("Refresh", lane == null ? null : () -> read(s)).icon(Symbol.ARROW_CLOCKWISE));
+        refreshItem(s));
   }
 }

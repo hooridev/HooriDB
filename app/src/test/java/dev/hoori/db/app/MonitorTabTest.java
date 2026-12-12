@@ -417,15 +417,6 @@ class MonitorTabTest {
   }
 
   @Test
-  void aServerThatDoesNotTellLocksSaysSo() throws Exception {
-    c.servers.locks(PG, (Block[]) null);
-    var app = monitor();
-    c.run(app, "press role=radio label=\"Locks\"\n" + SHOWN + SETTLE + "snap locks\n");
-    assertTrue(
-        c.tree("locks").contains("The server does not tell who holds a lock."), c.tree("locks"));
-  }
-
-  @Test
   void aReadAtTheIntervalIsQuietUntilItTakesLong() throws Exception {
     var app = monitor();
     var held = c.servers.hold(READ);
@@ -490,14 +481,25 @@ class MonitorTabTest {
   }
 
   @Test
-  void theLocksOfAServerThatDoesNotTellThemAreReadOnce() throws Exception {
+  void unsupportedLocksStopPollingUntilRefreshFindsSupport() throws Exception {
     c.servers.locks(PG, (Block[]) null);
     var app = monitor();
     c.run(app, "press role=radio label=\"Locks\"\n" + SHOWN + SETTLE + "snap locks\n");
+    assertTrue(
+        c.tree("locks").contains("The server does not tell who holds a lock."), c.tree("locks"));
     long first = c.servers.calls.stream().filter(("locks " + PG)::equals).count();
     c.run(app, after(5) + after(5) + "snap later\n");
     assertEquals(first, c.servers.calls.stream().filter(("locks " + PG)::equals).count());
     assertTrue(line(c.tree("later"), "#pause").contains("disabled"), c.tree("later"));
+
+    c.servers.locks(PG);
+    c.run(app, "press #refresh\n" + SHOWN + SETTLE + "snap supported\n");
+    var supported = c.tree("supported");
+    assertTrue(supported.contains("No session waits for a lock"), supported);
+    assertFalse(line(supported, "#pause").contains("disabled"), supported);
+    c.run(app, after(5));
+    assertEquals(
+        first + 2, c.servers.calls.stream().filter(("locks " + PG)::equals).count());
   }
 
   @Test
@@ -664,9 +666,9 @@ class MonitorTabTest {
     // Rows 0 and 1, the cursor on row 1.
     c.run(app, "press #cell-0-0\nframe\npress #cell-1-0 shift\nframe\n");
     var monitor = app.state().monitors(null).getFirst();
-    assertEquals(2, monitor.variableSelection.rowCount());
+    assertEquals(2, monitor.variables.selection.rowCount());
     c.run(app, "press #refresh\nframe\nawait\nframe\n");
-    assertEquals(2, monitor.variableSelection.rowCount());
+    assertEquals(2, monitor.variables.selection.rowCount());
     c.servers.variables(
         PG,
         new ServerVariable("0_new", "0", "default"),
@@ -675,8 +677,8 @@ class MonitorTabTest {
         new ServerVariable("c_setting", "3", "default"));
     // a_setting is gone and b_setting moved down a row: the selection stays on b_setting.
     c.run(app, "press #refresh\nframe\nawait\nframe\n");
-    assertEquals(1, monitor.variableSelection.rowCount(), monitor.variableSelection.toString());
-    assertEquals(2, monitor.variableSelection.row());
+    assertEquals(1, monitor.variables.selection.rowCount(), monitor.variables.selection.toString());
+    assertEquals(2, monitor.variables.selection.row());
   }
 
   @Test
@@ -687,18 +689,18 @@ class MonitorTabTest {
     c.run(app, pick(2) + "press #end-session\n" + SHOWN + "press #question-go\n" + SHOWN + SETTLE);
     var monitor = app.state().monitors(null).getFirst();
     assertTrue(monitor.refused != null);
-    monitor.variableSelection.select(0, 0);
-    monitor.statusSelection.select(0, 0);
-    monitor.lockSelection.select(0, 0);
+    monitor.variables.selection.select(0, 0);
+    monitor.status.selection.select(0, 0);
+    monitor.locks.selection.select(0, 0);
     c.servers.fail(READ, FakeServers.queryFailure(QueryException.Failure.CONNECTION_LOST));
     c.run(app, after(5));
     c.servers.heal(READ);
     c.run(app, "press role=button label=\"Try again\"\n" + SHOWN + SETTLE + "snap anew\n");
     assertTrue(monitor.refused == null);
     assertFalse(c.tree("anew").contains("Not ended"), c.tree("anew"));
-    assertTrue(monitor.variableSelection.isEmpty());
-    assertTrue(monitor.statusSelection.isEmpty());
-    assertTrue(monitor.lockSelection.isEmpty());
+    assertTrue(monitor.variables.selection.isEmpty());
+    assertTrue(monitor.status.selection.isEmpty());
+    assertTrue(monitor.locks.selection.isEmpty());
   }
 
   @Test
@@ -813,7 +815,7 @@ class MonitorTabTest {
     // 101, then 103 added and taken away again: the cursor stays on 103.
     c.run(app, pick(1) + "press #cell-3-1 control\nframe\npress #cell-3-1 control\nframe\n");
     var monitor = app.state().monitors(null).getFirst();
-    assertEquals(1, monitor.selection.rowCount(), monitor.selection.toString());
+    assertEquals(1, monitor.sessions.selection.rowCount(), monitor.sessions.selection.toString());
     c.run(app, "press #end-session\n" + SHOWN + "snap asked\n");
     var asked = c.tree("asked");
     assertTrue(asked.contains("Session 101 of ada"), asked);
@@ -833,8 +835,8 @@ class MonitorTabTest {
         PG, session("101", "ada", "SELECT pg_sleep(60)"), session("103", "eve", "SELECT 1"));
     c.run(app, after(5));
     assertEquals("103", monitor.chosen().id());
-    assertEquals(1, monitor.selection.rowCount(), monitor.selection.toString());
-    assertTrue(monitor.selection.isRowSelected(2), monitor.selection.toString());
+    assertEquals(1, monitor.sessions.selection.rowCount(), monitor.sessions.selection.toString());
+    assertTrue(monitor.sessions.selection.isRowSelected(2), monitor.sessions.selection.toString());
   }
 
   @Test
@@ -937,13 +939,13 @@ class MonitorTabTest {
     var app = monitor();
     var monitor = app.state().monitors(null).getFirst();
     c.run(app, pick(1) + "press #cell-2-1 shift\nframe\n");
-    assertEquals(2, monitor.selection.rowCount());
+    assertEquals(2, monitor.sessions.selection.rowCount());
     c.run(app, after(5));
-    assertEquals(2, monitor.selection.rowCount());
+    assertEquals(2, monitor.sessions.selection.rowCount());
     // 101 is gone: 102 and 103 move up a row.
     c.servers.sessions(PG, session("102", "bob", ""), session("103", "eve", "SELECT 1"));
     c.run(app, after(5));
-    assertTrue(monitor.selection.isEmpty(), monitor.selection.toString());
+    assertTrue(monitor.sessions.selection.isEmpty(), monitor.sessions.selection.toString());
   }
 
   @Test
