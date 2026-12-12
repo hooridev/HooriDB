@@ -17,6 +17,7 @@ import com.rethinkj.ui.kit.Select;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.Settings;
+import dev.hoori.db.core.data.Page;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.ExtendedJson;
 import java.util.ArrayList;
@@ -106,7 +107,7 @@ final class DocumentPresentation {
         int revision) {}
 
     private Selection key;
-    private List<?> read = List.of();
+    private List<Page> read = List.of();
     private DataGrid.Summary summary;
 
     /** The summary of the last build. */
@@ -120,7 +121,7 @@ final class DocumentPresentation {
         List<DataGrid.Column> columns,
         int rows,
         int loadedRows,
-        List<?> pages) {
+        List<Page> pages) {
       var ranges = target.selection().ranges();
       var changes = target.edits().changes;
       var layout = target.layout();
@@ -141,7 +142,7 @@ final class DocumentPresentation {
       read = pages;
     }
 
-    private static boolean same(List<?> a, List<?> b) {
+    private static boolean same(List<Page> a, List<Page> b) {
       if (a.size() != b.size()) {
         return false;
       }

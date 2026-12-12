@@ -3,10 +3,8 @@ S1117 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.jumpStatemen
 S1117 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.resolve split
 S1117 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.startBound bound
 S1117 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.start value
-S1117 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.changesKey value
 S1168 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.columns
 S1168 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.routines
-S1168 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.pageRow
 S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Duplicate"
 S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Refresh"
 S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Rename…"
@@ -41,7 +39,6 @@ S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.asks
 S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.menus
 S3776 app/src/main/java/dev/hoori/db/app/State.java#State.findScope
 S3776 app/src/main/java/dev/hoori/db/app/State.java#State.persist
-S3776 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.inPanel
 S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses CatalogDialogs
 S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses ConnectionColors
 S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses ConsoleTab

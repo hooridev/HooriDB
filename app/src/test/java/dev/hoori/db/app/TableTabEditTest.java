@@ -482,7 +482,7 @@ class TableTabEditTest {
 
     // Scroll far enough through distinct pages that keep() would drop page 0: it holds an edit.
     scrollPastCache(app);
-    assertTrue(tab.pages.containsKey(0L), tab.pages.keySet().toString());
+    assertTrue(tab.pages.numbers().contains(0L), tab.pages.numbers().toString());
     assertEquals(1, tab.pendingChanges());
 
     // Scroll back to row 0: the edited row still shows its edit, then commits the right row.
@@ -525,7 +525,7 @@ class TableTabEditTest {
     c.run(app, "press #cell-0-1\ntype \"Edited 1\"\nkey Enter\nframe\nkey Z control\nframe\n");
     assertEquals(0, tab.pendingChanges());
     scrollPastCache(app);
-    assertTrue(tab.pages.containsKey(0L), tab.pages.keySet().toString());
+    assertTrue(tab.pages.numbers().contains(0L), tab.pages.numbers().toString());
     removeFirstRow();
     c.run(app, scroll(0) + SETTLE + "snap back\n");
     assertTrue(cell(c.tree("back"), 0, 1).contains("\"name 1\""), c.tree("back"));
@@ -558,7 +558,7 @@ class TableTabEditTest {
 
     // Id 2 takes the place of id 1 while the first page is away.
     removeFirstRow();
-    tab.pages.remove(0L);
+    tab.pages.discard(0L);
     c.run(app, scroll(0) + SETTLE);
     if (!revertFirst) {
       c.run(app, revert);
@@ -594,9 +594,9 @@ class TableTabEditTest {
     } else {
       removeFirstRow();
     }
-    tab.pages.remove(0L);
+    tab.pages.discard(0L);
     c.run(app, scroll(0) + SETTLE);
-    assertEquals(!empty, tab.pages.containsKey(0L), tab.pages.keySet().toString());
+    assertEquals(!empty, tab.pages.numbers().contains(0L), tab.pages.numbers().toString());
     assertEquals(empty, tab.rows == 0);
     assertFalse(tab.selection.isEditing());
     assertTrue(app.tree().dump().contains("the edit was cancelled"), app.tree().dump());
@@ -627,12 +627,12 @@ class TableTabEditTest {
     var tab = t.tab(app);
 
     // One edit on each of as many pages as are kept.
-    for (int page = 0; page < TableTab.KEPT; page++) {
-      int row = page * TableTab.PAGE;
+    for (int page = 0; page < TablePages.KEPT; page++) {
+      int row = page * TablePages.PAGE;
       c.run(
           app, scroll(row) + SETTLE + "press #cell-" + row + "-1\ntype \"E\"\nkey Enter\nframe\n");
     }
-    assertEquals(TableTab.KEPT, tab.pendingChanges());
+    assertEquals(TablePages.KEPT, tab.pendingChanges());
 
     c.run(app, scroll(2_600) + SETTLE + "snap far\n");
     assertTrue(cell(c.tree("far"), 2_600, 1).contains("\"name 2601\""), c.tree("far"));
@@ -669,7 +669,7 @@ class TableTabEditTest {
     c.run(app, "press #cell-0-1\ntype \"Draft\"\nframe\n");
     assertTrue(tab.selection.isEditing());
     scrollPastCache(app);
-    assertTrue(tab.pages.containsKey(0L), tab.pages.keySet().toString());
+    assertTrue(tab.pages.numbers().contains(0L), tab.pages.numbers().toString());
     assertEquals(1, tab.pendingChanges());
   }
 
@@ -1158,7 +1158,7 @@ class TableTabEditTest {
     assertEquals(2, tab.pendingChanges());
 
     // Page 0 comes back where undo history was: the history is forgotten.
-    tab.pages.remove(0L);
+    tab.pages.discard(0L);
     c.run(app, scroll(300) + SETTLE + scroll(0) + SETTLE);
     assertFalse(tab.edits.changes.canUndo());
     assertFalse(tab.edits.changes.canRedo());

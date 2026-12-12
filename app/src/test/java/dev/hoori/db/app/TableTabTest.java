@@ -26,6 +26,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.data.Binary;
 import dev.hoori.db.core.data.Cut;
+import dev.hoori.db.core.data.Page;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.document.Bson;
 import dev.hoori.db.core.document.Document;
@@ -282,8 +283,7 @@ class TableTabTest {
 
   /** The numbers in the numeric columns of the rows read: id, customer_id and total. */
   private static long numbersRead(TableTab tab) {
-    return tab.pages.values().stream()
-        .flatMap(List::stream)
+    return tab.pages.loadedRows().stream()
         .mapToLong(row -> IntStream.of(0, 1, 3).filter(c -> row.get(c) != null).count())
         .sum();
   }
@@ -343,10 +343,10 @@ class TableTabTest {
     c.run(app, "press #cell-2600-0\n" + "key ArrowDown shift\n".repeat(3) + "frame\n");
     var ids = big.summed.summary();
     assertTrue(ids != null && ids.count() == 4, String.valueOf(ids));
-    var held = Set.copyOf(big.pages.keySet());
+    var held = Set.copyOf(big.pages.numbers());
     c.run(app, scroll(2800) + SETTLE + scroll(3000) + SETTLE);
-    assertTrue(big.pages.containsKey(13L), big.pages.keySet().toString());
-    assertFalse(big.pages.keySet().containsAll(held), held + " all kept: " + big.pages.keySet());
+    assertTrue(big.pages.numbers().contains(13L), big.pages.numbers().toString());
+    assertFalse(big.pages.numbers().containsAll(held), held + " all kept: " + big.pages.numbers());
     assertSame(ids, big.summed.summary());
     // A million rows are more than the status line sums in a frame: it says nothing.
     c.run(app, scroll(0) + "press #cell-0-0\nkey A control\nframe\nsnap big\n");
@@ -413,7 +413,7 @@ class TableTabTest {
     c.run(app, table("big") + SETTLE);
     var tab = tab(app);
     c.run(app, scroll(215) + SETTLE);
-    assertTrue(tab.pages.containsKey(2L), tab.pages.keySet().toString());
+    assertTrue(tab.pages.numbers().contains(2L), tab.pages.numbers().toString());
     // The table has five rows by the time it is counted, which Last page asks for.
     servers.rows(BIG, 5, OptionalLong.empty());
     c.run(app, """
@@ -434,7 +434,7 @@ class TableTabTest {
     assertTrue(c.tree("before").contains("\"Sum 1195\""), c.tree("before"));
     countGate.countDown();
     c.run(app, SETTLE + "snap after\n");
-    assertTrue(!tab.loaded(596) && !tab.loaded(597), "the selected rows are dropped");
+    assertTrue(!tab.rowLoaded(596) && !tab.rowLoaded(597), "the selected rows are dropped");
     assertTrue(tab.selection.contains(596, 0) && tab.selection.contains(597, 0), "still selected");
     assertNull(tab.summed.summary());
     assertFalse(c.tree("after").contains("label=\"Count\""), c.tree("after"));
@@ -518,9 +518,9 @@ class TableTabTest {
     var tab = tab(app);
     tab.selection.select(170, 3);
     // A slow cell makes Next go on in a later frame, in which the page arrives.
-    var page = tab.pages.get(0L);
+    var page = tab.pages.get(0L).rows();
     var slowed = new AtomicBoolean();
-    tab.pages.put(0L, new AbstractList<>() {
+    tab.pages.put(0L, new Page(tab.fields(), new AbstractList<>() {
       @Override
       public int size() {
         return page.size();
@@ -536,13 +536,13 @@ class TableTabTest {
         }
         return page.get(index);
       }
-    });
+    }));
     tab.find.next();
     assertTrue(slowed.get());
     assertEquals(170, tab.selection.row(), "Next goes on later");
     held.countDown();
     c.run(app, "await\nframe\n" + "advance 0.1\nframe\n".repeat(10));
-    assertTrue(tab.loaded(200));
+    assertTrue(tab.rowLoaded(200));
     assertEquals(10, tab.selection.row());
   }
 
@@ -658,8 +658,10 @@ class TableTabTest {
     for (long row : new long[] {100_000, 200_000, 300_000, 400_000, 600_000, 700_000, 0}) {
       c.run(app, scroll(row) + SETTLE);
     }
-    assertTrue(tab(app).pages.size() <= TableTab.KEPT, tab(app).pages.keySet().toString());
-    assertTrue(tab(app).pages.containsKey(0L));
+    assertTrue(
+        tab(app).pages.numbers().size() <= TablePages.KEPT,
+        tab(app).pages.numbers().toString());
+    assertTrue(tab(app).pages.numbers().contains(0L));
     assertFalse(servers.overlapped);
   }
 
@@ -689,7 +691,7 @@ class TableTabTest {
     assertTrue(cell(c.tree("end"), 800_000, 0).contains("\"800001\""), c.tree("end"));
     assertFalse(servers.calls.contains("read " + BIG + " 500200-500400"), servers.calls.toString());
     assertFalse(servers.calls.contains("read " + BIG + " 499600-499800"), servers.calls.toString());
-    assertFalse(tab(app).pages.containsKey(2500L));
+    assertFalse(tab(app).pages.numbers().contains(2500L));
   }
 
   @Test
@@ -1313,7 +1315,7 @@ class TableTabTest {
     c.run(app, "scroll #rows row 600\nframe\npress #close-0\nframe\n" + SETTLE);
     // Whatever was asked before the close, nothing reaches the closed tab, and nothing more is
     // asked.
-    assertTrue(tab.pages.isEmpty() && tab.reading.isEmpty(), tab.pages.keySet().toString());
+    assertTrue(tab.pages.isEmpty() && tab.reading.isEmpty(), tab.pages.numbers().toString());
     int closed = servers.calls.size();
     tab.want(app.state(), 600, 630);
     c.run(app, SETTLE);
@@ -2803,7 +2805,7 @@ class TableTabTest {
   @Test
   void documentTreeNumbersDocumentsWithoutIdAcrossPages() throws Exception {
     var path = DocumentConsoleTest.MONGO + "/hoori.orders";
-    var all = IntStream.rangeClosed(1, TableTab.PAGE + 50)
+    var all = IntStream.rangeClosed(1, TablePages.PAGE + 50)
         .mapToObj(i -> Document.of("customer", "c" + i, "total", (double) i))
         .toList();
     servers.documents(path, all);

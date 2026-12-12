@@ -4,6 +4,7 @@ import static com.rethinkj.ui.El.col;
 import static com.rethinkj.ui.El.row;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
+import static dev.hoori.db.app.TablePages.PAGE;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
@@ -33,6 +34,7 @@ import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Keys;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.data.Page;
+import dev.hoori.db.core.data.RowKey;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentEdit;
@@ -44,12 +46,9 @@ import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.query.QueryException;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -59,7 +58,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Function;
@@ -70,7 +68,7 @@ import java.util.stream.Collectors;
 /**
  * A table's rows in a tab. They are read in pages, on the lane of the table's connection, as the
  * grid builds the rows in view: the pages in view first, one more on each side behind them, and
- * no more than {@link #KEPT} are held. A read the grid has scrolled away from is cancelled. Each
+ * edits can pin pages beyond the {@link TablePages#KEPT} normally held. A read the grid has scrolled away from is cancelled. Each
  * page is read on its own, so rows may repeat or go missing while others change the table;
  * Refresh reads it anew. Only the app's thread uses it.
  *
@@ -80,19 +78,10 @@ import java.util.stream.Collectors;
 final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdits.Target {
 
   /**
-   * Rows a page holds: some seven screens. A read far into a table costs the server mostly the
-   * rows it skips, so twice the rows cost little more, and the next screens are there already.
-   */
-  static final int PAGE = 200;
-
-  /**
    * Pages read beyond those in view, on each side, so that scrolling on finds them read; none for a
    * table without a primary key.
    */
   static final int AROUND = 1;
-
-  /** Pages held at most: those in view and around them, the farthest dropped first. */
-  static final int KEPT = 10;
 
   /** An estimate below this is counted exactly at once, which then costs the server little. */
   static final long COUNT_BELOW = 100_000;
@@ -128,9 +117,9 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   final UUID id;
   Table table; // its kind may change, as a table replaced by a view of its name
   List<Column> columns; // as the catalog read them; null until then
-  // The columns as a row is named by them, Keys.naming: null where it cannot be, or the table's
-  // indexes could not be read.
-  private List<Column> naming;
+  // Prefer a usable unique key where the catalog has no primary key.
+  private List<Column> valueColumns;
+  private RowKey rowKey;
   float[] widths; // of the columns, which the user may change
   // Fits the columns once they show rows, and again when their names change.
   final DataGrid.Fit fit = new DataGrid.Fit();
@@ -140,9 +129,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   long rows; // known to be there, or as estimated
   private boolean more; // a row more in the grid, whose read says whether there are more
   Counted counted = Counted.ESTIMATED;
-  final Map<Long, List<List<Object>>> pages = new HashMap<>(); // the rows read, by page
-  // A collection's documents of the pages read, whole; none for a table.
-  final Map<Long, List<Document>> documents = new HashMap<>();
+  final TablePages pages = new TablePages();
   final DocumentPresentation presentation;
   final Map<Long, Lane.Asked> reading = new HashMap<>(); // the pages asked for
   Lane.Asked opening; // the columns, the estimate and the first page, or null
@@ -192,12 +179,6 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   ResultEdits.Preview preview; // the DML Preview dialog before committing edits, or null
   DocumentDialog documentDialog; // the edit/insert/copy/delete dialog for a collection, or null
   ConsoleTab.Problem documentProblem; // why an edit/copy/delete dialog could not open, or null
-  // Original rows (as read) of edited positions, kept also where a shrunk end trims their page.
-  private final TreeMap<Integer, List<Object>> originals = new TreeMap<>();
-  // Original rows moved out of originals on undo or Revert while GridChanges can still undo/redo
-  // them.
-  private final Map<Integer, List<Object>> undone = new HashMap<>();
-
   /** One column of a header sort, by name, so that its arrow follows the applied order. */
   private record Sort(String column, boolean descending) {}
 
@@ -253,7 +234,6 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     ending = false;
     countedFirst = false;
     pages.clear();
-    documents.clear();
     // The rows go at the same count, as they come anew, which the kit's find does not notice.
     find.refresh();
     if (columns == null) {
@@ -355,8 +335,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     for (int c = 0; c < fields.size(); c++) {
       kinds.put(columns.get(c).name(), fields.get(c).kind());
     }
-    naming = opened.indexes().flatMap(indexes -> Keys.naming(columns, indexes)).orElse(null);
-    configureEdits(s, live, opened.indexes().isPresent());
+    var naming = opened.indexes().flatMap(indexes -> Keys.naming(columns, indexes));
+    valueColumns = naming.orElse(columns);
+    configureEdits(s, live, opened.indexes().isPresent(), naming);
+    rowKey = edits.editable == null ? new RowKey(valueColumns) : edits.editable.key;
     var estimate = opened.estimate();
     if (!countedFirst) {
       // Without an estimate the place in view stands until its page says more.
@@ -438,8 +420,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       return;
     }
     // A page read when the table seemed to end in it is read again for the rows now in range.
-    var have = pages.get(page);
-    if (have != null && have.size() >= Math.min(PAGE, rows - page * PAGE)) {
+    int have = pages.readCount(page);
+    if (have > 0 && have >= Math.min(PAGE, rows - page * PAGE)) {
       return;
     }
     var lane = s.catalog.lane(s, id, table);
@@ -490,13 +472,11 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       got = n;
     }
     long from = page * PAGE;
-    checkEdits(s, page, read.rows());
-    if (n > 0) {
-      pages.put(page, read.rows());
-      documents.put(page, read.documents());
-    } else {
-      pages.remove(page);
-      documents.remove(page);
+    int editing = selection.isEditing() ? positionOf(selection.editingRow()) : -1;
+    if (pages.replace(page, read, editing, edits.changes)) {
+      selection.cancelEdit();
+      say(s, "The row being edited changed on the server; the edit was cancelled.");
+      editing = -1;
     }
     if (n < PAGE) {
       endsIn(s, page, n);
@@ -505,23 +485,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       counted = Counted.AT_LEAST;
       more = true;
     }
-    keep();
-  }
-
-  /** A draft belongs to the row that opened it, including when a page comes back empty. */
-  private void checkEdits(State s, long page, List<List<Object>> incoming) {
-    if (!undone.isEmpty() && hasUndone(page)) {
-      forgetHistory(); // the positions undo refers to may now belong to other rows
-    }
-    int editing = selection.isEditing() ? positionOf(selection.editingRow()) : -1;
-    if (editing < 0 || editing / PAGE != page || originals.containsKey(editing)) {
-      return;
-    }
-    int at = editing % PAGE;
-    if (at >= incoming.size() || !incoming.get(at).equals(pageRow(editing))) {
-      selection.cancelEdit();
-      say(s, "The row being edited changed on the server; the edit was cancelled.");
-    }
+    long middle = ((long) first + Math.max(first, last)) / 2 / PAGE;
+    pages.keep(middle, panelPage(), editing, presentation.isGrid() ? -1 : presentation.page());
   }
 
   /**
@@ -530,8 +495,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
    */
   private void endsIn(State s, long page, int n) {
     long from = page * PAGE;
-    var before = pages.get(page - 1);
-    if (n > 0 || page == 0 || before != null && before.size() == PAGE) {
+    if (n > 0 || page == 0 || pages.readCount(page - 1) == PAGE) {
       rows = from + n;
       counted = Counted.EXACT;
       more = false;
@@ -544,8 +508,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       ending = true;
       counted(s, true);
     }
-    pages.keySet().removeIf(p -> p * PAGE >= rows);
-    documents.keySet().retainAll(pages.keySet());
+    pages.trim(rows);
     giveUp(p -> ending || p * PAGE >= rows);
     if (!presentation.isGrid()
         && !ending
@@ -553,87 +516,6 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         && presentation.page() * PAGE >= rows) {
       turn(s, Math.max(0, (rows - 1) / PAGE));
     }
-  }
-
-  /**
-   * Drops the pages farthest from those in view, beyond {@link #KEPT}; not that of the cell the
-   * value panel shows.
-   */
-  private void keep() {
-    if (pages.size() <= KEPT) {
-      return;
-    }
-    long middle = ((long) first + Math.max(first, last)) / 2 / PAGE;
-    var far = new ArrayList<>(pages.keySet());
-    far.remove(Long.valueOf(panelPage()));
-    if (selection.isEditing()) {
-      int editingPos = positionOf(selection.editingRow());
-      if (editingPos >= 0) {
-        far.remove(Long.valueOf(editingPos / PAGE)); // its draft's row stays
-      }
-    }
-    // Pages with edits, or edits undo may bring back, stay, beside the pages kept: a page read
-    // again may hold other rows at those positions, which the undo history, kept by position,
-    // would then change.
-    var pinned = pinned();
-    pinned.retainAll(pages.keySet());
-    far.removeAll(pinned);
-    if (!presentation.isGrid()) {
-      far.remove(Long.valueOf(presentation.page()));
-    }
-    far.sort(Comparator.comparingLong(p -> -Math.abs(p - middle)));
-    for (int i = 0; i < far.size() && pages.size() > KEPT + pinned.size(); i++) {
-      pages.remove(far.get(i));
-      documents.remove(far.get(i));
-    }
-  }
-
-  private boolean hasUndone(long page) {
-    return undone.keySet().stream().anyMatch(row -> row / PAGE == page);
-  }
-
-  /**
-   * Drops the undo history and keeps the staged changes: the kit keeps its history by position, so
-   * a step must not replay on another row that came to its position.
-   */
-  private void forgetHistory() {
-    undone.clear();
-    edits.changes.forgetHistory();
-  }
-
-  /** The columns as a row is named by them, or as the catalog read them where it cannot be. */
-  private List<Column> naming() {
-    return naming != null ? naming : columns;
-  }
-
-  /** Whether the new values of these columns change the values that name the row. */
-  private boolean changesKey(List<Object> row, Map<Integer, Object> values) {
-    var key = Changes.keyColumns(naming());
-    for (var value : values.entrySet()) {
-      int c = value.getKey();
-      if (key.contains(c) && !Objects.equals(row.get(c), value.getValue())) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /** Whether two rows of the table have the same values that name a row. */
-  private boolean sameKey(List<Object> a, List<Object> b) {
-    for (int c : Changes.keyColumns(naming())) {
-      if (!Objects.equals(a.get(c), b.get(c))) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  /** The pages of positions with edits or undo history; none while nothing is edited. */
-  private Set<Long> pinned() {
-    var pinned = new HashSet<Long>();
-    originals.keySet().forEach(row -> pinned.add((long) row / PAGE));
-    undone.keySet().forEach(row -> pinned.add((long) row / PAGE));
-    return pinned;
   }
 
   /** The page of the cell the open value panel shows, which stays; -1 for none. */
@@ -684,8 +566,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
           rows = n;
           counted = Counted.EXACT;
           more = false;
-          pages.keySet().removeIf(p -> p * PAGE >= n);
-          documents.keySet().retainAll(pages.keySet());
+          pages.trim(n);
           want(s, first, last);
           if (toLast) {
             toEnd(s);
@@ -729,10 +610,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
    */
   private void endUnknown(State s) {
     ending = false;
-    rows = pages.entrySet().stream()
-        .mapToLong(e -> e.getKey() * PAGE + e.getValue().size())
-        .max()
-        .orElse(0);
+    rows = pages.endRead();
     counted = Counted.AT_LEAST;
     more = true;
     if (presentation.isGrid()) {
@@ -903,7 +781,6 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     clearEdits();
     display.close();
     pages.clear();
-    documents.clear();
   }
 
   /** Refreshes the table, asking first while changes are pending or committing. */
@@ -1686,10 +1563,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
 
   void copyExport(
       State s, String format, java.util.function.Function<List<List<Object>>, String> formatter) {
-    var loaded = new ArrayList<List<Object>>();
-    pages.entrySet().stream()
-        .sorted(Map.Entry.comparingByKey())
-        .forEach(e -> loaded.addAll(e.getValue()));
+    var loaded = pages.loadedRows();
     if (loaded.isEmpty()) {
       return;
     }
@@ -1778,25 +1652,19 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       return new InPanel(cell(column, v), null, false, false);
     }
     int pos = positionOf(row);
-    if (!loaded(pos)) {
-      // Out of the pages held, as after a refresh far from it: read as a page in view.
-      long page = pos / PAGE;
-      if (!closed && failure == null && opening == null && !ending) {
-        read(s, page, Lane.Priority.VIEW);
-      }
-      boolean waiting = opening != null || reading.containsKey(page);
-      return new InPanel(waiting ? cell(column, null) : null, null, waiting, false);
+    var values = pages.rowAt(pos);
+    if (values == null) {
+      return waitingForPage(s, pos / PAGE, column);
     }
     if (staged(row, column)) {
       return new InPanel(cell(column, changes.cell(row, column)), null, false, false);
     }
-    var values = rowValues(pos);
     var v = values.get(column);
     if (!(v instanceof Cut)) {
       return new InPanel(cell(column, v), null, false, false);
     }
     // A row named by all its values cannot be by one it holds in part.
-    if (!Changes.keyed(naming()) || !Changes.names(naming(), values)) {
+    if (!rowKey.keyed() || !rowKey.names(values)) {
       return new InPanel(
           cell(column, v),
           Cells.icon(v).tooltip()
@@ -1805,6 +1673,15 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
           false);
     }
     return partial(s, values, column, v);
+  }
+
+  /** A refresh may have left the selected row outside the pages in view. */
+  private InPanel waitingForPage(State s, long page, int column) {
+    if (!closed && failure == null && opening == null && !ending) {
+      read(s, page, Lane.Priority.VIEW);
+    }
+    boolean waiting = opening != null || reading.containsKey(page);
+    return new InPanel(waiting ? cell(column, null) : null, null, waiting, false);
   }
 
   /** A value the row as read holds in part: its whole value, asked for by the row's key. */
@@ -1846,7 +1723,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     var live = s.catalog.live(id);
     var of = table;
-    var with = naming();
+    var with = valueColumns;
     var asked = lane.ask(
         s.app,
         "read a value of " + table.name(),
@@ -1927,7 +1804,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   /** The page of documents for the JSON and Tree strategies. */
   private DocumentPresentation.DocumentPage documentPage(State s) {
     long page = presentation.page();
-    var read = documents.get(page);
+    var loaded = pages.get(page);
+    var read = loaded == null ? null : loaded.documents();
     long from = page * PAGE;
     long to = read == null ? Math.min(from + PAGE, shown()) : from + read.size();
     boolean loading = read == null && (reading.containsKey(page) || opening != null);
@@ -2072,7 +1950,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         // Nothing to do: the build it causes brings the footer's rows in view along.
         .onRowsInView((_, _) -> {});
     if (ofDocuments) {
-      options.contextMenu(menu, (row, _) -> documentMenu(s, documentAt(row)));
+      options.contextMenu(menu, (row, _) -> documentMenu(s, pages.documentAt(row)));
     } else {
       options.contextMenu(
           menu,
@@ -2134,7 +2012,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
    * The pages that hold the selected rows, null where one is not read, which the selection's sum
    * reads; none where it holds more cells than are summed.
    */
-  private List<List<List<Object>>> selectedPages(int count, int columns) {
+  private List<Page> selectedPages(int count, int columns) {
     var ranges = new ArrayList<DataGrid.Range>();
     for (var r : selection.ranges()) {
       if (r.top() < count && r.left() < columns) {
@@ -2149,9 +2027,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     for (var r : ranges) {
       addPages(r, numbers);
     }
-    var held = new ArrayList<List<List<Object>>>(numbers.size());
-    numbers.forEach(p -> held.add(pages.get(p)));
-    return held;
+    return numbers.stream().map(pages::get).toList();
   }
 
   /** Adds the numbers of the pages that hold the table's rows of the range, past new rows. */
@@ -2195,11 +2071,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
 
   /** Base table rows in the grid (excluding staged new rows), which counts them in an int. */
   private int gridRows() {
-    long n = shown();
-    if (!originals.isEmpty()) {
-      n = Math.max(n, originals.lastKey() + 1L); // an edited row past a shrunk end
-    }
-    return (int) Math.min(n, DocumentPresentation.GRID_ROWS);
+    return (int) Math.min(pages.extent(shown()), DocumentPresentation.GRID_ROWS);
   }
 
   /** Table position for a grid row, or -1 if it is a staged new row or out of range. */
@@ -2221,51 +2093,15 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
   }
 
-  boolean loaded(int pos) {
-    if (!originals.isEmpty() && originals.containsKey(pos)) {
-      return true;
-    }
-    var page = pages.get((long) pos / PAGE);
-    return page != null && pos % PAGE < page.size();
-  }
-
   private Object value(int gridRow, int column) {
-    int pos = positionOf(gridRow);
-    if (pos < 0) {
-      return null;
-    }
-    if (!originals.isEmpty()) {
-      var rowValues = originals.get(pos);
-      if (rowValues != null) {
-        return rowValues.get(column);
-      }
-    }
-    return pages.get((long) pos / PAGE).get(pos % PAGE).get(column);
-  }
-
-  List<Object> rowValues(int row) {
-    if (!originals.isEmpty()) {
-      var rowValues = originals.get(row);
-      if (rowValues != null) {
-        return rowValues;
-      }
-    }
-    return pageRow(row);
-  }
-
-  private List<Object> pageRow(int row) {
-    if (row < 0) {
-      return null;
-    }
-    var page = pages.get((long) row / PAGE);
-    int offset = row % PAGE;
-    return page != null && offset < page.size() ? page.get(offset) : null;
+    var values = pages.rowAt(positionOf(gridRow));
+    return values == null ? null : values.get(column);
   }
 
   // Editing and Guard participation
 
   /** Sets up editing directly from the table, catalog columns, and page fields without a query. */
-  private void configureEdits(State s, Live live, boolean checked) {
+  private void configureEdits(State s, Live live, boolean checked, Optional<List<Column>> naming) {
     clearEdits();
     var profile = s.profile(id);
     if (profile == null || !(Language.of(profile.provider()) instanceof Language.Sql)) {
@@ -2287,14 +2123,14 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       edits.readOnlyReason = ResultEdits.CHECK_FAILED;
       return;
     }
-    if (naming == null) {
+    if (naming.isEmpty()) {
       edits.readOnlyReason =
           columns.isEmpty() ? ResultEdits.NO_COLUMNS : ResultEdits.HIDDEN_PRIMARY_KEY;
       return;
     }
     edits.live = live;
     edits.database = table.container().database().name();
-    edits.enable(s, this, new Editable(table, naming, naming));
+    edits.enable(s, this, new Editable(table, naming.get(), naming.get()));
     edits.keyName = Changes.keyed(columns) ? Keys.PRIMARY_KEY : ResultEdits.UNIQUE_KEY;
   }
 
@@ -2344,19 +2180,11 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     return null;
   }
 
-  /** The document at the 0-based collection position in the loaded pages, or null. */
-  Document documentAt(int pos) {
-    if (pos < 0) {
-      return null;
-    }
-    var page = documents.get((long) pos / PAGE);
-    int offset = pos % PAGE;
-    return page != null && offset < page.size() ? page.get(offset) : null;
-  }
-
   /** The active document in the current view (Grid row, JSON caret, or Tree selection), or null. */
   Document currentDocument() {
-    return presentation.isGrid() ? documentAt(selection.row()) : presentation.currentDocument();
+    return presentation.isGrid()
+        ? pages.documentAt(selection.row())
+        : presentation.currentDocument();
   }
 
   private Menu.Item refreshItem(State s) {
@@ -2628,12 +2456,12 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
 
   @Override
   public boolean rowLoaded(int row) {
-    return row >= 0 && row < gridRows() && loaded(row);
+    return row >= 0 && row < gridRows() && pages.loaded(row);
   }
 
   @Override
   public List<Object> rowAt(int row) {
-    return rowValues(row);
+    return pages.rowAt(row);
   }
 
   @Override
@@ -2644,130 +2472,31 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
 
   @Override
   public boolean rangeUnloaded(int top, int bottom) {
-    int total = gridRows();
-    if (top < 0 || bottom >= total) {
-      return true;
-    }
-    long firstPage = (long) top / PAGE;
-    long lastPage = (long) bottom / PAGE;
-    for (long p = firstPage; p <= lastPage; p++) {
-      var page = pages.get(p);
-      int from = (int) Math.max(top, p * PAGE);
-      int to = (int) Math.min(bottom, p * PAGE + PAGE - 1);
-      int needed = to - (int) (p * PAGE) + 1;
-      if (page != null && page.size() >= needed) {
-        continue;
-      }
-      int have = page == null ? 0 : page.size();
-      for (int r = Math.max(from, (int) (p * PAGE) + have); r <= to; r++) {
-        if (!originals.containsKey(r)) {
-          return true;
-        }
-      }
-    }
-    return false;
+    return top < 0 || bottom >= gridRows() || pages.rangeUnloaded(top, bottom);
   }
 
   @Override
   public void beforeStage(int row) {
-    if (!originals.containsKey(row)) {
-      var shown = pageRow(row);
-      var before = undone.remove(row);
-      if (before != null && !before.equals(shown)) {
-        forgetHistory(); // its steps here are of another row, which must not replay on this one
-      }
-      if (shown != null) {
-        originals.put(row, shown);
-      }
-    }
+    pages.beforeStage(row, edits.changes);
   }
 
   @Override
   public void afterChange() {
-    var changes = edits.changes;
-    if (changes == null) {
-      originals.clear();
-      undone.clear();
-      return;
-    }
-    for (var gc : changes.changes()) {
-      if (gc.key() >= 0) {
-        keepRow((int) gc.key());
-      }
-    }
-    boolean keepHistory = changes.canUndo() || changes.canRedo();
-    var it = originals.entrySet().iterator();
-    while (it.hasNext()) {
-      var entry = it.next();
-      int gridRow = changes.rowOf(entry.getKey());
-      if (gridRow < 0 || changes.rowStatus(gridRow) == DataGrid.Status.UNCHANGED) {
-        if (keepHistory) {
-          undone.put(entry.getKey(), entry.getValue());
-        }
-        it.remove();
-      }
-    }
-    if (!keepHistory) {
-      undone.clear();
-    }
+    pages.afterChange(edits.changes);
   }
 
   @Override
   public void onCleared() {
-    originals.clear();
-    undone.clear();
+    pages.clearEdits();
   }
 
   @Override
   public void applyCommitted(Map<Integer, Map<Integer, Object>> applied, boolean reload) {
     whole = null;
-    // A moment as well, which the server gives with an offset of its own; and any row of a table
-    // without a primary key, whose rows are in the order of all their values.
-    reread = reload
-        || !Changes.keyed(columns)
-        || applied.entrySet().stream().anyMatch(e -> {
-          var original = originals.get(e.getKey());
-          return original != null && changesKey(original, e.getValue())
-              || e.getValue().values().stream().anyMatch(OffsetDateTime.class::isInstance);
-        });
-    if (reread) {
-      return; // read anew once settled, as the server holds them
-    }
-    var updatedPages = new HashMap<Long, List<List<Object>>>();
-    for (var entry : applied.entrySet()) {
-      int rowIndex = entry.getKey();
-      long pageKey = (long) rowIndex / PAGE;
-      var page = updatedPages.get(pageKey);
-      if (page == null) {
-        var existing = pages.get(pageKey);
-        if (existing == null) {
-          continue;
-        }
-        page = new ArrayList<>(existing);
-        updatedPages.put(pageKey, page);
-      }
-      int offset = rowIndex % PAGE;
-      var original = originals.get(rowIndex);
-      // Not where the page, read again since, holds another row at the edited row's position.
-      if (offset < page.size() && (original == null || sameKey(original, page.get(offset)))) {
-        var updated = new ArrayList<>(page.get(offset));
-        entry.getValue().forEach(updated::set);
-        page.set(offset, Collections.unmodifiableList(updated));
-      }
-    }
-    updatedPages.forEach((p, list) -> pages.put(p, List.copyOf(list)));
-  }
-
-  private void keepRow(int row) {
-    if (!originals.containsKey(row)) {
-      // Undo and redo replay an edit on the row it was made on, also where another shows now.
-      var original = undone.get(row);
-      if (original == null) {
-        original = pageRow(row);
-      }
-      if (original != null) {
-        originals.put(row, original);
-      }
+    // Without a primary key the whole row determines the order, even with a usable unique key.
+    reread = reload || !Changes.keyed(columns) || pages.needsReload(applied, rowKey);
+    if (!reread) {
+      pages.apply(applied, rowKey);
     }
   }
 }
