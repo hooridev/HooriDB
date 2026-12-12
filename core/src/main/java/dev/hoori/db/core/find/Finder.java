@@ -59,7 +59,12 @@ public final class Finder {
   }
 
   // A condition on a column, with its values written in as the server reads them.
-  private record Condition(Column column, String sql) {}
+  private record Condition(Column column, String sql) implements Hits.Searched {
+    @Override
+    public String name() {
+      return column.name();
+    }
+  }
 
   /**
    * The columns of the table that a search for the value reads, as {@link #search} does: those of
@@ -161,8 +166,7 @@ public final class Finder {
             return count(rows, counts);
           }
         }));
-    var names = conditions.stream().map(c -> c.column().name()).toList();
-    return Hits.of(table, names, counts, read);
+    return Hits.of(table, conditions, counts, read);
   }
 
   // The rows read, up to one more than the limit, with how many of those within it matched in

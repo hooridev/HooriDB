@@ -56,15 +56,10 @@ final class SearchCatalog {
     var found = new ArrayList<Found>();
     readTables();
     for (var each : listed.values()) {
-      var table = each.table();
-      name(
-          found,
-          matching,
-          table.kind().isView() ? Found.Kind.VIEW : Found.Kind.TABLE,
-          table,
-          table.name());
+      Found.namedTable(matching, each.table()).ifPresent(found::add);
     }
-    columns(column -> name(found, matching, Found.Kind.COLUMN, column.table(), column.name()));
+    columns(
+        column -> Found.namedColumn(matching, column.table(), column.name()).ifPresent(found::add));
     query(dialect.views(scope), rows -> {
       var view = table(rows, Table.Kind.VIEW);
       var definition = rows.getString(3);
@@ -96,14 +91,6 @@ final class SearchCatalog {
           rows.getString(4));
     });
     return List.copyOf(found);
-  }
-
-  private static void name(
-      List<Found> found, Search.Compiled search, Found.Kind kind, Table table, String name) {
-    search
-        .in(name)
-        .ifPresent(at -> found.add(
-            new Found(kind, table.container(), table, name, false, null, at.start(), at.end())));
   }
 
   // A routine or trigger: by its name where that matches, else by its definition.
