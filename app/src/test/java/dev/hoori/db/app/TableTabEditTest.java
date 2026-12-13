@@ -996,21 +996,7 @@ class TableTabEditTest {
     assertFalse(t.tab(app).selection.isEditing());
 
     // 4. Commit… opens DML Preview with UPDATE, DELETE, and INSERT (leaving DEFAULT id out).
-    var insertDeletePreview = c.view(app, "press #commit-changes\nframe\n" + OPENED);
-    assertTrue(insertDeletePreview.contains("Changed from Alice to Alicia"), insertDeletePreview);
-    assertTrue(
-        line(insertDeletePreview, "#preview-row-1 ").contains("Delete id = 2"),
-        insertDeletePreview);
-    assertTrue(
-        line(insertDeletePreview, "#preview-row-2 ").contains("Insert id = DEFAULT"),
-        insertDeletePreview);
-    var removed = c.view(app, "press #preview-row-1\nframe\n");
-    assertTrue(removed.contains("Removed: 2"), removed);
-    assertTrue(removed.contains("Removed: Bob"), removed);
-    var added = c.view(app, "press #preview-next\nframe\n");
-    assertTrue(added.contains("Inserted: Dave"), added);
-    assertTrue(added.contains("Inserted: NULL"), added);
-    assertMixedChangePreview(c.view(app, "press #preview-show-sql\nframe\n"));
+    assertMixedChangePreview(app);
 
     // 5. Cancel sends nothing and keeps all 3 changes.
     c.run(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE);
@@ -1041,7 +1027,18 @@ class TableTabEditTest {
     assertTrue(cell(after, 2, 1).contains("\"Dave\""), after);
   }
 
-  private static void assertMixedChangePreview(String preview) {
+  private void assertMixedChangePreview(App<State> app) throws IOException {
+    var overview = c.view(app, "press #commit-changes\nframe\n" + OPENED);
+    assertTrue(overview.contains("Changed from Alice to Alicia"), overview);
+    assertTrue(line(overview, "#preview-row-1 ").contains("Delete id = 2"), overview);
+    assertTrue(line(overview, "#preview-row-2 ").contains("Insert id = DEFAULT"), overview);
+    var removed = c.view(app, "press #preview-row-1\nframe\n");
+    assertTrue(removed.contains("Removed: 2"), removed);
+    assertTrue(removed.contains("Removed: Bob"), removed);
+    var added = c.view(app, "press #preview-next\nframe\n");
+    assertTrue(added.contains("Inserted: Dave"), added);
+    assertTrue(added.contains("Inserted: NULL"), added);
+    var preview = c.view(app, "press #preview-show-sql\nframe\n");
     assertTrue(
         preview.contains(
             "UPDATE \\\"public\\\".\\\"items\\\" SET \\\"name\\\" = 'Alicia' WHERE \\\"id\\\" = 1;"),

@@ -262,8 +262,8 @@ final class DmlPreview {
         .map(k -> {
           var value = switch (change) {
             case Change.Update u -> u.row().get(k);
-            case Change.Delete d -> d.row().get(k);
-            case Change.Insert i -> i.values().getOrDefault(k, Missing.FIELD);
+            case Change.Delete(var row) -> row.get(k);
+            case Change.Insert(var values) -> values.getOrDefault(k, Missing.FIELD);
           };
           String shown = value == Missing.FIELD ? DEFAULT : text(value, moments);
           return detailed ? column(k) + " = " + shown : shown;
@@ -298,10 +298,10 @@ final class DmlPreview {
   private El overview(Cells.Moments moments, float width, float room) {
     var t = Theme.CURRENT.get();
     boolean compact = width < 740;
-    float gap = compact ? 6 : 12;
-    float keyWidth = compact ? 74 : 93;
-    float fieldWidth = compact ? 79 : 112;
-    float inset = compact ? 9 : 17;
+    float gap = compact ? 6f : 12f;
+    float keyWidth = compact ? 74f : 93f;
+    float fieldWidth = compact ? 79f : 112f;
+    float inset = compact ? 9f : 17f;
     int first = (page - 1) * PAGE_SIZE;
     int last = Math.min(first + PAGE_SIZE, size);
     String key = keyTitle();
@@ -366,9 +366,9 @@ final class DmlPreview {
 
   private float rowHeight(Change change) {
     if (change instanceof Change.Update update && update.values().size() > 1) {
-      return update.values().size() > 2 ? 90 : 69;
+      return update.values().size() > 2 ? 90f : 69f;
     }
-    return size <= 2 ? 53 : 46;
+    return size <= 2 ? 53f : 46f;
   }
 
   private El summary(Change change, Cells.Moments moments, float fieldWidth, float gap) {
