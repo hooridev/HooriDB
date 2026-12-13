@@ -120,7 +120,8 @@ class ConsoleEditTest {
 
     // Commit… opens the DML Preview dialog with the UPDATE statement.
     c.run(app, "press #commit-changes\nframe\n" + OPENED);
-    String preview = app.tree().dump();
+    assertTrue(app.tree().dump().contains("Changed from Alice to Alicia"));
+    String preview = c.view(app, "press #preview-show-sql\nframe\n");
     assertTrue(preview.contains("role=dialog label=\"DML Preview\""), preview);
     assertTrue(
         preview.contains("UPDATE \\\"public\\\".\\\"customers\\\" SET \\\"name\\\" = 'Alicia'"),

@@ -119,7 +119,7 @@ You can edit permanent tables on writable PostgreSQL, MySQL, MariaDB, SQLite and
 
 <Shot
   name="review-edits"
-  alt="DML Preview with the old and new status of two orders and the generated SQL"
+  alt="DML Preview comparing old and new order values for four updates, one deletion and one insert"
 />
 
 In a table tab, changes stay in the grid until you commit them.
@@ -128,7 +128,8 @@ In a table tab, changes stay in the grid until you commit them.
 - **Add a row.** Press `Insert` or `Ctrl++`, or choose **Rows > Insert row** from the context menu. The new row appears after the current row. Leave a cell at `DEFAULT` to let the database supply its value. An explicit `NULL` overrides a default.
 - **Mark rows for deletion.** Select loaded rows and press `Ctrl+-` or `Ctrl+Delete`, or choose **Rows > Delete rows**. Repeat to unmark existing rows. Deleting a new row removes it immediately.
 - **Review changes.** Choose **Revert selection** to undo selected changes, unmark selected rows or remove selected new rows. **Revert all** discards every pending change, including edits in hidden columns.
-- **Commit.** Choose **Commit…**. In **DML Preview**, check the connection, database, up to four example changes and the full SQL. Confirm **Commit** to send the statements in one transaction on a separate write connection.
+- **Preview.** Choose **Commit…** and check the connection, database and table in **DML Preview**. **Changes** lists the statements in execution order, six per page. Open a row to see all its changed values and copy its SQL. **All changes** returns to the list. Choose **SQL** to review or copy the entire batch.
+- **Commit.** Choose **Commit** for one statement or **Commit all** for several. This sends every pending change in the grid in one transaction on a separate write connection, even if you are viewing just one row.
 
 ### How HooriDB identifies a row
 

@@ -58,8 +58,10 @@ class ConsoleEditServerTest {
                 + "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n"
                 + "press #commit-changes\nframe\n" + OPENED);
         assertTrue(preview.contains("role=dialog label=\"DML Preview\""), preview);
-        assertTrue(preview.contains("UPDATE "), preview);
-        assertTrue(preview.contains("'Alicia'"), preview);
+        assertTrue(preview.contains("Changed from Alice to Alicia"), preview);
+        var sqlPreview = c.view(app, "press #preview-show-sql\nframe\n");
+        assertTrue(sqlPreview.contains("UPDATE "), sqlPreview);
+        assertTrue(sqlPreview.contains("'Alicia'"), sqlPreview);
 
         String committed = c.view(app, "press #preview-commit\nframe\n" + OPENED + SETTLE);
         assertTrue(cell(committed, 0, 1).contains("\"Alicia\""), committed);

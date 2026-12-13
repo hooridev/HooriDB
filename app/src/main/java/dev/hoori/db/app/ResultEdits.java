@@ -9,24 +9,19 @@ import static com.rethinkj.ui.kit.Button.button;
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
-import com.rethinkj.ui.Len;
 import com.rethinkj.ui.Style;
-import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.DataGrid;
-import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.GridChanges;
 import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Progress;
-import com.rethinkj.ui.kit.Properties;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
-import com.rethinkj.ui.kit.ValueDiff;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.data.Change;
@@ -37,7 +32,6 @@ import dev.hoori.db.core.data.Keys;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.data.Missing;
 import dev.hoori.db.core.data.RowKey;
-import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sql.EditableQuery;
 import java.util.ArrayList;
@@ -46,7 +40,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
-import java.util.stream.Collectors;
 
 /**
  * Editing state of one grid ({@link ConsoleTab.Output} or {@link TableTab}): whether it is
@@ -236,8 +229,7 @@ final class ResultEdits {
     final RowKey key;
     final Changes changes;
     final List<Changes.Statement> statements;
-    final String sql;
-    final CodeEditor.State editor = new CodeEditor.State().readOnly(true);
+    private final DmlPreview review;
     final Map<List<Object>, Integer> positionByKey;
     final Map<Integer, Map<Integer, Object>> applied;
     final boolean structural;
@@ -252,138 +244,15 @@ final class ResultEdits {
       this.target = target;
       this.changes = changes;
       this.statements = statements;
-      this.sql =
-          statements.stream().map(st -> st.preview() + ";").collect(Collectors.joining("\n"));
       key = target.edits().editable.key;
       this.positionByKey = positionByKey;
       this.applied = applied;
       this.structural = structural;
+      review = new DmlPreview(this);
     }
 
     Tab.Overlay dialog(Host host) {
-      return (s, app) -> view(s, host, app);
-    }
-
-    private El view(State s, Host host, App<State> app) {
-      Theme t = Theme.CURRENT.get();
-      var profile = s.profile(host.connectionId());
-      var provider = profile == null ? null : profile.provider();
-      int n = statements.size();
-      var table =
-          provider == null ? changes.table().name() : Rows.qualified(provider, changes.table());
-      var summary = (n == 1 ? "1 statement" : n + " statements")
-          + " will run in one transaction on " + table + ".";
-      // An update or delete checks its row again, a new row cannot: it may be there already.
-      boolean unsure = target.edits().unknown
-          && changes.changes().stream().anyMatch(Change.Insert.class::isInstance);
-      if (unsure) {
-        summary += " " + INSERT_UNSURE;
-      }
-      El code = CodeEditor.embedded(CodeEditor.codeEditor(
-              app, sql, editor, provider == null ? null : Syntax.of(provider), null)
-          .key("preview-sql")
-          .label("SQL preview"));
-      El content = col()
-          // Statements are long and the editor does not wrap them.
-          .w(2 * ConnectionDialog.width())
-          .gap(t.space().m())
-          .child(Label.label(
-                  Label.Variant.STRONG,
-                  connectionName(s, host) + " · "
-                      + changes.table().container().database().name())
-              .key("preview-target")
-              .wrapText())
-          .child(Label.label(summary).wrapText())
-          .child(differences(Cells.Moments.of(s)))
-          .child(code.h(Math.clamp(n + 1L, 3, 10) * t.size().control()).wFull());
-      content.style().maxWidth = Len.percent(1);
-      El commit = button(PRIMARY, "Commit", () -> commitPreview(s, host)).key("preview-commit");
-      Runnable dismiss = () -> host.preview(null);
-      El cancel = button(SECONDARY, ConsoleTab.CANCEL_BUTTON, dismiss).key("preview-cancel");
-      return Dialog.dialog(
-              "DML Preview",
-              content,
-              List.of(cancel, commit),
-              dismiss,
-              // Where rows may be inserted twice, Enter does not commit: Commit is pressed.
-              unsure ? Dialog.options() : Dialog.options().defaultButton(commit))
-          .key("dml-preview");
-    }
-
-    private static final int LIMIT = 4;
-
-    /** Keep the full SQL in view, even for a large paste. Follow its statement order. */
-    El differences(Cells.Moments moments) {
-      var items = new ArrayList<Properties.Property>();
-      var keys = key.positions();
-      for (int i = 0; i < statements.size() && items.size() <= LIMIT; i++) {
-        var change = statements.get(i).change();
-        String number = "#" + (i + 1);
-        switch (change) {
-          case Change.Update(var row, var edits) -> {
-            String name = number;
-            if (keys.size() == 1 && key.keyed()) {
-              int k = keys.getFirst();
-              name = column(k) + " = " + text(row.get(k), moments);
-            }
-            values(items, name, edits, row, moments);
-          }
-          case Change.Insert(var inserted) -> values(items, number, inserted, null, moments);
-          case Change.Delete(var row) -> removed(items, number, keys, row, moments);
-        }
-      }
-      var list = Properties.properties(items.subList(0, Math.min(LIMIT, items.size())), null);
-      if (items.size() > LIMIT) {
-        list.child(
-            Label.label(Label.Variant.MUTED, "More changes in the SQL below").wrapText());
-      }
-      return list.key("preview-differences");
-    }
-
-    private void values(
-        List<Properties.Property> items,
-        String name,
-        Map<Integer, Object> values,
-        List<Object> before,
-        Cells.Moments moments) {
-      if (values.isEmpty()) {
-        items.add(Properties.property(name, ValueDiff.inserted("DEFAULT VALUES")));
-      }
-      for (var entry : values.entrySet()) {
-        if (items.size() > LIMIT) {
-          break;
-        }
-        int i = entry.getKey();
-        var after = text(entry.getValue(), moments);
-        var diff = before == null
-            ? ValueDiff.inserted(after)
-            : ValueDiff.changed(text(before.get(i), moments), after);
-        items.add(Properties.property(name + " · " + column(i), diff));
-      }
-    }
-
-    private void removed(
-        List<Properties.Property> items,
-        String number,
-        List<Integer> keys,
-        List<Object> row,
-        Cells.Moments moments) {
-      for (int i : keys) {
-        if (items.size() > LIMIT) {
-          break;
-        }
-        items.add(Properties.property(
-            number + " · " + column(i), ValueDiff.removed(text(row.get(i), moments))));
-      }
-    }
-
-    private String column(int i) {
-      return changes.columns().get(i).name();
-    }
-
-    private static String text(Object value, Cells.Moments moments) {
-      String shortText = Cells.cell(value, moments);
-      return value instanceof String s && Cells.shortened(s) ? shortText + "…" : shortText;
+      return (s, app) -> review.view(s, host, app, connectionName(s, host));
     }
   }
 
