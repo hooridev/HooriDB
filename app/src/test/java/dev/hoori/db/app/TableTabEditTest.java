@@ -115,13 +115,14 @@ class TableTabEditTest {
     String preview = c.view(app, "press #commit-changes\nframe\n" + OPENED);
     assertTrue(preview.contains("role=dialog label=\"DML Preview\""), preview);
     assertTrue(
-        preview.contains("UPDATE \\\"public\\\".\\\"customers\\\" SET \\\"name\\\" = 'Alicia'"),
-        preview);
-    assertTrue(preview.contains("WHERE \\\"id\\\" = 1;"), preview);
+        line(preview, "#preview-target").contains("shop-prod · shop · public.customers"), preview);
+    assertTrue(line(preview, "#preview-row-0 ").contains("Update id = 1"), preview);
+    assertTrue(preview.contains("name · Changed from Alice to Alicia"), preview);
 
-    assertTrue(line(preview, "#preview-target").contains("shop-prod · shop"), preview);
-    assertTrue(preview.contains("id = 1 · name"), preview);
-    assertTrue(preview.contains("Changed from Alice to Alicia"), preview);
+    var sql = c.view(app, "press #preview-show-sql\nframe\n");
+    assertTrue(
+        sql.contains("UPDATE \\\"public\\\".\\\"customers\\\" SET \\\"name\\\" = 'Alicia'"), sql);
+    assertTrue(sql.contains("WHERE \\\"id\\\" = 1;"), sql);
 
     // Cancel in DML Preview sends nothing and keeps the pending change.
     var cancelledTree = c.view(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE);
@@ -151,6 +152,79 @@ class TableTabEditTest {
   }
 
   @Test
+  void previewKeepsMultilineCellsOnOneLineAndShowsEveryFieldInTheDetail() throws Exception {
+    servers.values(ITEMS, List.of(List.of(1L, "a\r\nb\nc\td", "NULL")));
+    var app = t.shop();
+    var preview = c.view(app, table("items") + SETTLE + """
+        press #cell-0-0
+        clipboard "10\\tnew"
+        key V control
+        frame
+        press #cell-0-2
+        key 0 control
+        frame
+        press #commit-changes
+        frame
+        """ + OPENED);
+    assertTrue(line(preview, "#preview-row-0 ").contains("Update id = 1"), preview);
+    assertTrue(preview.contains("Changed from a⏎b⏎c⇥d to new"), preview);
+    assertTrue(preview.contains("+ 1 more column"), preview);
+    var detail = c.view(app, "press #preview-row-0\nframe\n");
+    assertTrue(detail.contains("id · Changed from 1 to 10"), detail);
+    assertTrue(detail.contains("note · Changed from 'NULL' to NULL"), detail);
+    assertEquals(0, servers.writeCount());
+  }
+
+  @Test
+  void reviewingOneStatementOnTheSecondPageStillCommitsTheEntireBatch() throws Exception {
+    var app = openBig(8);
+    var first = c.view(app, """
+        press #cell-0-1
+        clipboard "a\\nb\\nc\\nd\\ne\\nf\\ng\\nh"
+        key V control
+        frame
+        press #commit-changes
+        frame
+        """ + OPENED);
+    assertTrue(line(first, "#preview-commit").contains("Commit all 8"), first);
+    assertTrue(first.contains("#preview-row-5 "), first);
+    assertFalse(first.contains("#preview-row-6 "), first);
+    var last = c.view(app, """
+        press role=button label="Next page"
+        frame
+        press #preview-row-7
+        frame
+        press #preview-copy
+        frame
+        """);
+    assertTrue(last.contains("8 of 8"), last);
+    String single = app.clipboard().read();
+    assertTrue(single.contains("'h' WHERE \"id\" = 8;"), single);
+    var back = c.view(app, """
+        press #preview-previous
+        frame
+        press #preview-previous
+        frame
+        press #preview-all
+        frame
+        """);
+    assertTrue(back.contains("#preview-row-5 "), back);
+    assertFalse(back.contains("#preview-row-6 "), back);
+    c.run(app, "press #preview-show-sql\nframe\npress #preview-copy\nframe\n");
+    String all = app.clipboard().read();
+    assertEquals(8, all.lines().count(), all);
+    assertTrue(all.endsWith(single), all);
+    assertEquals(0, servers.writeCount());
+    c.run(
+        app,
+        "press #preview-changes\nframe\npress #preview-row-5\nframe\n"
+            + "press #preview-commit\nframe\n" + OPENED + SETTLE);
+    assertEquals(1, servers.writeCount());
+    assertEquals("a", servers.rowsOf(BIG).getFirst().get(1));
+    assertEquals("h", servers.rowsOf(BIG).getLast().get(1));
+  }
+
+  @Test
   void aTableWithoutAKeyNamesARowByAllItsValues() throws Exception {
     servers.values(
         LOGS,
@@ -161,8 +235,10 @@ class TableTabEditTest {
         app,
         "press #cell-0-0\ntype \"z\"\nkey Enter\nframe\npress #cell-1-0\ntype \"n\"\nkey Enter\n"
             + "frame\npress #commit-changes\nframe\n" + OPENED);
-    assertTrue(preview.contains("WHERE \\\"name\\\" = 'a';"), preview);
-    assertTrue(preview.contains("WHERE \\\"name\\\" IS NULL;"), preview);
+    assertTrue(line(preview, "#preview-row-0 ").contains("All columns"), preview);
+    var sql = c.view(app, "press #preview-show-sql\nframe\n");
+    assertTrue(sql.contains("WHERE \\\"name\\\" = 'a';"), sql);
+    assertTrue(sql.contains("WHERE \\\"name\\\" IS NULL;"), sql);
     c.run(app, "press #preview-commit\nframe\n" + OPENED + SETTLE);
     assertEquals(
         Arrays.asList(List.of("z"), List.of("n"), List.of("b"), List.of("b")),
@@ -920,8 +996,7 @@ class TableTabEditTest {
     assertFalse(t.tab(app).selection.isEditing());
 
     // 4. Commit… opens DML Preview with UPDATE, DELETE, and INSERT (leaving DEFAULT id out).
-    var insertDeletePreview = c.view(app, "press #commit-changes\nframe\n" + OPENED);
-    assertMixedChangePreview(insertDeletePreview);
+    assertMixedChangePreview(app);
 
     // 5. Cancel sends nothing and keeps all 3 changes.
     c.run(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE);
@@ -952,7 +1027,18 @@ class TableTabEditTest {
     assertTrue(cell(after, 2, 1).contains("\"Dave\""), after);
   }
 
-  private static void assertMixedChangePreview(String preview) {
+  private void assertMixedChangePreview(App<State> app) throws IOException {
+    var overview = c.view(app, "press #commit-changes\nframe\n" + OPENED);
+    assertTrue(overview.contains("Changed from Alice to Alicia"), overview);
+    assertTrue(line(overview, "#preview-row-1 ").contains("Delete id = 2"), overview);
+    assertTrue(line(overview, "#preview-row-2 ").contains("Insert id = DEFAULT"), overview);
+    var removed = c.view(app, "press #preview-row-1\nframe\n");
+    assertTrue(removed.contains("Removed: 2"), removed);
+    assertTrue(removed.contains("Removed: Bob"), removed);
+    var added = c.view(app, "press #preview-next\nframe\n");
+    assertTrue(added.contains("Inserted: Dave"), added);
+    assertTrue(added.contains("Inserted: NULL"), added);
+    var preview = c.view(app, "press #preview-show-sql\nframe\n");
     assertTrue(
         preview.contains(
             "UPDATE \\\"public\\\".\\\"items\\\" SET \\\"name\\\" = 'Alicia' WHERE \\\"id\\\" = 1;"),
@@ -964,11 +1050,6 @@ class TableTabEditTest {
         preview.contains(
             "INSERT INTO \\\"public\\\".\\\"items\\\" (\\\"name\\\", \\\"note\\\") VALUES ('Dave', NULL);"),
         preview);
-
-    assertTrue(preview.contains("Changed from Alice to Alicia"), preview);
-    assertTrue(preview.contains("Removed: 2"), preview);
-    assertTrue(preview.contains("Inserted: Dave"), preview);
-    assertTrue(preview.contains("Inserted: NULL"), preview);
   }
 
   @Test
@@ -1069,7 +1150,9 @@ class TableTabEditTest {
     // The two cells and the value panel.
     assertEquals(3, tree.lines().filter(l -> l.contains("\"DEFAULT\"")).count(), tree);
     var untouchedPreview = c.view(app, "press #commit-changes\nframe\n" + OPENED);
-    assertTrue(untouchedPreview.contains("(\\\"id\\\") VALUES (DEFAULT)"), untouchedPreview);
+    assertTrue(untouchedPreview.contains("DEFAULT VALUES"), untouchedPreview);
+    var detail = c.view(app, "press #preview-row-0\nframe\n");
+    assertTrue(detail.contains("(\\\"id\\\") VALUES (DEFAULT)"), detail);
   }
 
   @Test

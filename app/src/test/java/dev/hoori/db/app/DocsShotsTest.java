@@ -429,6 +429,28 @@ class DocsShotsTest {
             type "cancelled"
             key Enter
             frame
+            press #cell-11-5
+            type "129.90"
+            key Enter
+            frame
+            press #cell-17-2
+            type "refunded"
+            key Enter
+            frame
+            press #cell-17-5
+            type "54.00"
+            key Enter
+            frame
+            press #cell-19-2
+            key - control
+            frame
+            press #cell-7-2
+            key Insert
+            frame
+            press #cell-8-0
+            clipboard "160214\\t3564\\tpending\\t2026-09-03 07:18:00+00\\t\\t89.90\\tEUR"
+            key V control
+            frame
             press #commit-changes
             """ + SHOWN + SETTLE,
         "review-edits",
