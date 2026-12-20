@@ -27,21 +27,16 @@ import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
-import java.security.GeneralSecurityException;
 import java.security.cert.CertPathBuilderException;
 import java.security.cert.CertPathValidatorException;
 import java.security.cert.CertificateException;
-import java.security.cert.X509Certificate;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
-import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLPeerUnverifiedException;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 import org.bson.BsonArray;
 import org.bson.BsonBinary;
 import org.bson.BsonBinaryReader;
@@ -88,19 +83,20 @@ final class Mongo {
       settings.credential(
           MongoCredential.createCredential(target.user(), target.authDatabase(), password.clone()));
     }
+    boolean tls = target.tls() != Tls.OFF;
     MongoClient client;
     try {
       client = MongoClients.create(settings.build());
     } catch (RuntimeException e) {
-      throw failure(e);
+      throw failure(e, tls);
     }
     try {
       var session = client.startSession(
           ClientSessionOptions.builder().causallyConsistent(false).build());
-      return new Client(client, session);
+      return new Client(client, session, tls);
     } catch (RuntimeException e) {
       client.close();
-      throw failure(e);
+      throw failure(e, tls);
     }
   }
 
@@ -130,50 +126,26 @@ final class Mongo {
           }
           cluster.serverSelectionTimeout(timeout, TimeUnit.MILLISECONDS);
         })
-        .applyToSocketSettings(
-            socket -> socket.connectTimeout((int) timeout, TimeUnit.MILLISECONDS))
+        .applyToSocketSettings(socket -> {
+          socket.connectTimeout((int) timeout, TimeUnit.MILLISECONDS);
+          if (target.socksHost() != null) {
+            socket.applyToProxySettings(
+                proxy -> proxy.host(target.socksHost()).port(target.socksPort()));
+          }
+        })
         .applyToSslSettings(ssl -> {
           ssl.enabled(target.tls() != Tls.OFF);
+          if (target.sslContext() != null) {
+            ssl.context(target.sslContext());
+          }
           if (target.tls() == Tls.ENCRYPTED) {
-            // Encrypted, but any certificate for any name, as the JDBC drivers' "encrypted"
-            // (sslmode=require, trustServerCertificate) on the user's choice: Verified checks it.
-            // The driver has no option for it, so it gets a trust manager that takes all.
-            ssl.invalidHostNameAllowed(true).context(trustingAll());
+            ssl.invalidHostNameAllowed(true);
           }
         });
   }
 
-  private static SSLContext trustingAll() {
-    try {
-      var context = SSLContext.getInstance("TLS");
-      context.init(
-          null,
-          new TrustManager[] {
-            new X509TrustManager() {
-              @Override
-              public void checkClientTrusted(X509Certificate[] chain, String type) { // NOSONAR
-                // HooriDB is the client; no server asks it to be trusted here.
-              }
-
-              @Override
-              public void checkServerTrusted(X509Certificate[] chain, String type) { // NOSONAR
-                // Any certificate: Encrypted, as the user chose it, does not check the server's.
-              }
-
-              @Override
-              public X509Certificate[] getAcceptedIssuers() {
-                return new X509Certificate[0];
-              }
-            }
-          },
-          null);
-      return context;
-    } catch (GeneralSecurityException e) {
-      throw new IllegalStateException(e);
-    }
-  }
-
-  private record Client(MongoClient client, ClientSession session) implements DocumentClient {
+  private record Client(MongoClient client, ClientSession session, boolean tls)
+      implements DocumentClient {
 
     @Override
     public Document command(String database, Document command) throws DocumentException {
@@ -186,7 +158,7 @@ final class Mongo {
             .runCommand(session, document(command), RawBsonDocument.class);
         return document(reply);
       } catch (RuntimeException e) {
-        throw failure(e);
+        throw failure(e, tls);
       }
     }
 
@@ -203,6 +175,10 @@ final class Mongo {
 
   /** What the driver threw, as core's failure. */
   static DocumentException failure(RuntimeException e) {
+    return failure(e, false);
+  }
+
+  static DocumentException failure(RuntimeException e, boolean tls) {
     var detail = e.getMessage() == null ? "" : e.getMessage();
     if (e instanceof MongoInterruptedException || Thread.currentThread().isInterrupted()) {
       return DocumentException.of(Kind.CANCELLED, "");
@@ -215,13 +191,13 @@ final class Mongo {
     }
     if (e instanceof MongoTimeoutException) {
       // Server selection gave up; the monitor's last failure says why, in the message.
-      return DocumentException.of(kind(e, detail), detail);
+      return DocumentException.of(kind(e, detail, tls), detail);
     }
     if (e instanceof MongoSocketReadTimeoutException) {
       return DocumentException.of(Kind.TIMED_OUT, detail);
     }
     if (e instanceof MongoSocketOpenException) {
-      return DocumentException.of(kind(e, detail), causes(e));
+      return DocumentException.of(kind(e, detail, tls), causes(e));
     }
     if (e instanceof MongoSocketException) {
       return DocumentException.of(Kind.CONNECTION_LOST, causes(e));
@@ -236,7 +212,7 @@ final class Mongo {
   }
 
   // Why a server could not be reached, from the causes, or the words that say them.
-  private static Kind kind(Throwable thrown, String detail) {
+  private static Kind kind(Throwable thrown, String detail, boolean tls) {
     var chain = chain(thrown);
     // A certificate refused is one also inside the handshake's failure that wraps it.
     if (chain.stream().anyMatch(Mongo::certificate)) {
@@ -248,7 +224,7 @@ final class Mongo {
         return kind;
       }
     }
-    return words(detail);
+    return words(detail, tls);
   }
 
   private static boolean certificate(Throwable t) {
@@ -270,11 +246,16 @@ final class Mongo {
   }
 
   // A timeout of server selection names the monitor's failure only in its words.
-  private static Kind words(String detail) {
+  private static Kind words(String detail, boolean tls) {
     if (detail.contains("MongoSecurityException")) {
       return Kind.LOGIN_REFUSED;
     }
-    if (detail.contains("PKIX") || detail.contains("CertPath") || detail.contains("certificate")) {
+    if (detail.contains("PKIX")
+        || detail.contains("CertPath")
+        || detail.contains("certificate")
+        || detail.contains("subject alternative")
+        || detail.contains("SSLPeerUnverifiedException")
+        || tls && detail.contains("Prematurely reached end of stream")) {
       return Kind.CERTIFICATE_REJECTED;
     }
     if (detail.contains("SSLException") || detail.contains("SSLHandshakeException")) {
@@ -282,7 +263,8 @@ final class Mongo {
     }
     if (detail.contains("UnknownHostException")
         || detail.contains("Connection refused")
-        || detail.contains("ConnectException")) {
+        || detail.contains("ConnectException")
+        || detail.contains("MongoSocksProxyException")) {
       return Kind.UNREACHABLE;
     }
     return Kind.TIMED_OUT;

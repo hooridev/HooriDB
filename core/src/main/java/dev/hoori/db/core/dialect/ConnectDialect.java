@@ -4,6 +4,7 @@ import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.ConnectionParameters;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Tls;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -35,8 +36,54 @@ public interface ConnectDialect {
   /** An IPv6 address, without its brackets, as the driver reads it between them. */
   String ipv6(String address);
 
+  /** How this driver routes traffic through an SSH tunnel. */
+  enum TunnelMode {
+    /** Connect to a loopback TCP port forward bound by the SSH session. */
+    LOCAL_PORT,
+    /** Connect through a target-restricted loopback SOCKS5 relay with remote DNS. */
+    SOCKS5
+  }
+
+  /** How traffic is routed when an SSH tunnel is enabled. */
+  default TunnelMode tunnelMode() {
+    return TunnelMode.LOCAL_PORT;
+  }
+
+  /** Driver properties enabling SOCKS5 proxying with remote DNS resolution. */
+  default Map<String, String> socksProxy(String host, int port) {
+    return Map.of();
+  }
+
   /** The driver's properties for the level of TLS. */
   Map<String, String> tls(Tls tls);
+
+  /** Whether this driver accepts {@link dev.hoori.db.core.connect.TlsSocketFactory} directly. */
+  default boolean usesSslSocketFactory() {
+    return false;
+  }
+
+  /** Driver properties configuring {@code TlsSocketFactory} with a one-time session token. */
+  default Map<String, String> tlsWithFactory(Tls tls, String token) {
+    return tls(tls);
+  }
+
+  /**
+   * Whether verified TLS over a local TCP port forward requires a pre-flight handshake against the
+   * true target host name and leaf-certificate pinning.
+   */
+  default boolean preflightTlsOverTunnel() {
+    return false;
+  }
+
+  /**
+   * Driver properties configuring custom PKCS#12 truststore and/or client keystore files.
+   *
+   * @param pinnedLeaf whether {@code trustStore} pins a pre-flight verified server leaf certificate
+   */
+  default Map<String, String> tlsStores(
+      Tls tls, Path trustStore, Path keyStore, String storePassword, boolean pinnedLeaf) {
+    return tls(tls);
+  }
 
   /** The properties the driver always gets. */
   Map<String, String> properties();

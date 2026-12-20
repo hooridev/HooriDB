@@ -12,6 +12,7 @@ import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Prop;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
+import dev.hoori.db.core.connection.SshConfig;
 import java.util.List;
 
 /**
@@ -52,26 +53,64 @@ final class CatalogDialogs {
         () -> s.catalog.disconnecting = null);
   }
 
-  /** The password of the connection, which the user types. */
+  /** The password (and optional SSH/TLS secrets) of the connection, which the user types. */
   static El password(State s, Live live) {
     Theme t = Theme.CURRENT.get();
     var p = live.profile;
     String who = p.user().isBlank() ? p.host() : p.user() + " on " + p.host();
+    boolean multi =
+        (live.askDbPassword ? 1 : 0) + (live.askSshSecret ? 1 : 0) + (live.askTlsPassphrase ? 1 : 0)
+            > 1;
     El connect = button(PRIMARY, "Connect", () -> s.catalog.connectWith(s, live));
-    El content = col()
-        .w(t.size().field())
-        .gap(t.space().m())
-        .child(Label.label("Enter the password of " + who + ".").wrapText())
-        .child(TextField.revealable(
-                TextField.passwordField(Prop.of(() -> live.typed, v -> live.typed = v), null)
-                    .key("password")
-                    .label("Password")
-                    .wFull(),
-                live.revealed,
-                () -> live.revealed = !live.revealed)
-            .wFull())
+    El content = col().w(t.size().field()).gap(t.space().m());
+    if (live.askDbPassword) {
+      content
+          .child(Label.label("Enter the password of " + who + ".").wrapText())
+          .child(TextField.revealable(
+                  TextField.passwordField(Prop.of(() -> live.typed, v -> live.typed = v), null)
+                      .key("password")
+                      .label("Password")
+                      .wFull(),
+                  live.revealed,
+                  () -> live.revealed = !live.revealed)
+              .wFull());
+    }
+    if (live.askSshSecret) {
+      String sshLabel =
+          p.ssh().auth() == SshConfig.Auth.KEY ? "SSH key passphrase" : "SSH password";
+      String sshWho = p.ssh().user() + "@" + p.ssh().host();
+      content
+          .child(Label.label("Enter the " + sshLabel.toLowerCase(java.util.Locale.ROOT) + " for "
+                  + sshWho + ".")
+              .wrapText())
+          .child(TextField.revealable(
+                  TextField.passwordField(
+                          Prop.of(() -> live.typedSsh, v -> live.typedSsh = v),
+                          p.ssh().auth() == SshConfig.Auth.KEY ? "Optional" : null)
+                      .key("ssh-secret")
+                      .label(sshLabel)
+                      .wFull(),
+                  live.sshRevealed,
+                  () -> live.sshRevealed = !live.sshRevealed)
+              .wFull());
+    }
+    if (live.askTlsPassphrase) {
+      content
+          .child(Label.label("Enter the client TLS key passphrase.").wrapText())
+          .child(TextField.revealable(
+                  TextField.passwordField(
+                          Prop.of(() -> live.typedTls, v -> live.typedTls = v), "Optional")
+                      .key("tls-passphrase")
+                      .label("TLS key passphrase")
+                      .wFull(),
+                  live.tlsRevealed,
+                  () -> live.tlsRevealed = !live.tlsRevealed)
+              .wFull());
+    }
+    content
         .child(Checkbox.checkbox(
-            Prop.of(() -> live.keep, v -> live.keep = v), "Keep it until HooriDB closes"))
+            Prop.of(() -> live.keep, v -> live.keep = v),
+            multi ? "Keep them until HooriDB closes" : "Keep it until HooriDB closes"))
         .child(Label.label(
                 Label.Variant.MUTED,
                 live.phase instanceof Live.ForPassword(var silent) && silent

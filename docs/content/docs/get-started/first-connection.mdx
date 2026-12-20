@@ -50,6 +50,21 @@ Choose **Save**, then expand the connection, its database and the `PUBLIC` schem
 
 For a host you type, HooriDB uses the host text to select the initial mode. Local names such as `localhost` and private or loopback IP addresses default to **Off**. Other hosts default to **Encrypted, any certificate**. You can change this before connecting. [MongoDB connection strings and DNS discovery](/docs/features/mongodb#connect-to-mongodb) have their own defaults.
 
+For PostgreSQL, MySQL, MariaDB and MongoDB, choose **Encrypted and verified** to use a private CA. Select its PEM bundle or DER certificate under **CA certificate**. Leave this field empty to use the default trust store.
+
+For mutual TLS, select **Client certificate**. A PKCS#12 bundle (`.p12` or `.pfx`) or combined PEM already includes the private key. For separate files, also select **Client private key** (PEM or PKCS#8 DER). Enter **Key passphrase** if the key or bundle is encrypted.
+
+### Connect through an SSH tunnel
+
+Open **SSH** and turn on **Use SSH tunnel** for PostgreSQL, MySQL, MariaDB or MongoDB. For MongoDB, turn off **Servers from DNS** first.
+
+1. Enter the bastion’s **SSH host**, **Port** (default `22`) and **SSH user**.
+2. Choose **Private key** and select the key file, or choose **Password**. Enter the key passphrase or password if required.
+3. Keep **Host key** set to **Verify (known_hosts)**. HooriDB reads `~/.ssh/known_hosts` unless you select another file. For an unknown key, confirm its fingerprint with the server administrator before adding it to that file. **Accept any host key** skips the identity check.
+4. On **General**, enter the database **Host** and **Port** as seen from the bastion. The bastion resolves the database name. Choose **Encrypted and verified** to check that name against the database certificate and protect the connection beyond the bastion.
+
+**Save in system keyring** applies to the database password, SSH password or key passphrase, and TLS key passphrase. Reenter the SSH secret if you change the bastion, port, SSH user or authentication method.
+
 ## Test the connection and save
 
 **Test connection** is optional. It opens the database with the details in the editor. On success, the dialog shows the product and version. On failure, it shows the error and marks the relevant field when possible. Choose **Save** to keep the profile in Workspace.

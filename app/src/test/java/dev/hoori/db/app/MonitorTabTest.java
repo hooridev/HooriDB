@@ -215,7 +215,8 @@ class MonitorTabTest {
     c.run(app, pick(1));
     int closed = c.servers.closed.size();
     var disconnectedTree = c.view(app, menu("shop-prod", "Disconnect") + SETTLE);
-    // The tree's connection and the monitor's.
+    // The tree closes its connection on a separate thread that the UI does not await.
+    CatalogRig.eventually(() -> c.servers.closed.size() >= closed + 2);
     assertEquals(closed + 2, c.servers.closed.size(), c.servers.closed.toString());
     var tree = disconnectedTree;
     assertTrue(tree.contains("\"Disconnected\""), tree);

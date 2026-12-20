@@ -22,6 +22,7 @@ import dev.hoori.db.core.dump.MySqlFamilyDump;
 import dev.hoori.db.core.nullability.MySqlFamilyNullability;
 import dev.hoori.db.core.nullability.NullabilityDialect;
 import dev.hoori.db.core.sql.Statements;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -307,10 +308,11 @@ public final class MariaDb extends MySqlFamily {
     // Without deferCertificateValidation=false, verify-full accepts a certificate the trust
     // store does not, against a fingerprint bound to the password and without the host name.
     private static final String SSL_MODE = "sslMode";
+    private static final String FALSE = "false";
     private static final Map<Tls, Map<String, String>> TLS_PROPERTIES = Map.of(
         Tls.OFF, Map.of(SSL_MODE, "disable"),
         Tls.ENCRYPTED, Map.of(SSL_MODE, "trust"),
-        Tls.VERIFIED, Map.of(SSL_MODE, "verify-full", "deferCertificateValidation", "false"));
+        Tls.VERIFIED, Map.of(SSL_MODE, "verify-full", "deferCertificateValidation", FALSE));
 
     @Override
     public String scheme() {
@@ -348,8 +350,35 @@ public final class MariaDb extends MySqlFamily {
     }
 
     @Override
+    public boolean preflightTlsOverTunnel() {
+      return true;
+    }
+
+    @Override
+    public Map<String, String> tlsStores(
+        Tls tls, Path trustStore, Path keyStore, String storePassword, boolean pinnedLeaf) {
+      var props = new LinkedHashMap<>(tls(tls));
+      if (pinnedLeaf) {
+        props.put(SSL_MODE, "verify-ca");
+      }
+      if (trustStore != null) {
+        props.put("trustStore", trustStore.toUri().toString());
+        props.put("trustStoreType", "PKCS12");
+        props.put("trustStorePassword", storePassword);
+        props.put("fallbackToSystemTrustStore", FALSE);
+      }
+      if (keyStore != null) {
+        props.put("keyStore", keyStore.toUri().toString());
+        props.put("keyStoreType", "PKCS12");
+        props.put("keyStorePassword", storePassword);
+        props.put("fallbackToSystemKeyStore", FALSE);
+      }
+      return props;
+    }
+
+    @Override
     public Map<String, String> noLocalFiles() {
-      return Map.of("allowLocalInfile", "false");
+      return Map.of("allowLocalInfile", FALSE);
     }
 
     // MariaDB Connector/J does not decode the path of the URL and MySQL Connector/J trims it, so

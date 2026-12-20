@@ -3,6 +3,7 @@ package dev.hoori.db.app;
 import com.rethinkj.ui.Work;
 import com.rethinkj.ui.kit.Callout;
 import dev.hoori.db.core.connection.ConnectionProfile;
+import dev.hoori.db.core.secret.SecretKeys;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -85,7 +86,9 @@ final class Removal {
     work = s.app.background(
         "delete a password",
         () -> {
-          secrets.delete(id);
+          secrets.delete(SecretKeys.databasePassword(id));
+          secrets.delete(SecretKeys.sshSecret(profile));
+          secrets.delete(SecretKeys.tlsPassphrase(id));
           return id;
         },
         done -> {

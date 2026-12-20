@@ -21,7 +21,6 @@ import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sql.Reads;
 import java.sql.Connection;
-import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -230,9 +229,7 @@ public final class AgentQuery {
   }
 
   private static void abort(Connection connection) {
-    try {
-      connection.abort(Runnable::run);
-    } catch (SQLException | RuntimeException _) {
+    if (!Connector.abort(connection)) {
       Connector.close(connection);
     }
   }

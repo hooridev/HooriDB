@@ -1,6 +1,7 @@
 package dev.hoori.db.app;
 
 import dev.hoori.db.core.connect.ConnectionException;
+import dev.hoori.db.core.connect.Credentials;
 import dev.hoori.db.core.connect.Server;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
@@ -362,12 +363,22 @@ final class FakeDrivers implements Repository {
     volatile Tester.Result answer = new Tester.Reached(new Server("PostgreSQL", "16.4"));
     volatile CountDownLatch gate; // holds each test until it opens
     final List<String> passwords = new CopyOnWriteArrayList<>();
+    final List<String> sshSecrets = new CopyOnWriteArrayList<>();
+    final List<String> tlsPassphrases = new CopyOnWriteArrayList<>();
     final List<LoadedDriver> drivers = new CopyOnWriteArrayList<>();
     final List<Duration> timeouts = new CopyOnWriteArrayList<>();
     volatile boolean interrupted;
 
     void refuse(ConnectionException.Failure failure, String detail) {
       answer = new Tester.Refused(failure, detail);
+    }
+
+    @Override
+    public Tester.Result test(
+        ConnectionProfile profile, Credentials credentials, LoadedDriver driver, Duration timeout) {
+      sshSecrets.add(new String(credentials.sshSecret()));
+      tlsPassphrases.add(new String(credentials.tlsPassphrase()));
+      return test(profile, credentials.password(), driver, timeout);
     }
 
     @Override

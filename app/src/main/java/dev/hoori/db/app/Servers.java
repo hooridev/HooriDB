@@ -12,6 +12,7 @@ import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connect.Connector;
+import dev.hoori.db.core.connect.Credentials;
 import dev.hoori.db.core.connect.DocumentConnector;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
@@ -79,7 +80,6 @@ import dev.hoori.db.core.types.TableType;
 import dev.hoori.db.core.types.Types;
 import java.io.IOException;
 import java.sql.Connection;
-import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
@@ -110,25 +110,39 @@ interface Servers {
     public Link open(
         ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
         throws ConnectionException {
-      return connect(profile, password, driver, timeout, false);
+      return connect(profile, Credentials.of(password), driver, timeout, false);
+    }
+
+    @Override
+    public Link open(
+        ConnectionProfile profile, Credentials credentials, LoadedDriver driver, Duration timeout)
+        throws ConnectionException {
+      return connect(profile, credentials, driver, timeout, false);
     }
 
     @Override
     public Link openForAgent(
         ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
         throws ConnectionException {
-      return connect(profile, password, driver, timeout, true);
+      return connect(profile, Credentials.of(password), driver, timeout, true);
+    }
+
+    @Override
+    public Link openForAgent(
+        ConnectionProfile profile, Credentials credentials, LoadedDriver driver, Duration timeout)
+        throws ConnectionException {
+      return connect(profile, credentials, driver, timeout, true);
     }
 
     private Link connect(
         ConnectionProfile profile,
-        char[] password,
+        Credentials credentials,
         LoadedDriver driver,
         Duration timeout,
         boolean forAgent)
         throws ConnectionException {
       if (driver.documents()) {
-        var opened = DocumentConnector.open(profile, password, driver, timeout);
+        var opened = DocumentConnector.open(profile, credentials, driver, timeout);
         var session = new DocumentSession(
             opened.client(), profile.provider().documents(), profile.readOnly());
         return Documents.of(
@@ -138,8 +152,8 @@ interface Servers {
             profile.provider().documents().defaultDatabase());
       }
       var opened = forAgent
-          ? Connector.openForAgent(profile, password, driver, timeout)
-          : Connector.open(profile, password, driver, timeout);
+          ? Connector.openForAgent(profile, credentials, driver, timeout)
+          : Connector.open(profile, credentials, driver, timeout);
       return Real.of(
           opened.connection(),
           profile.provider(),
@@ -155,6 +169,13 @@ interface Servers {
   Link open(ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
       throws ConnectionException;
 
+  /** Opens a connection with database password, optional SSH secret, and optional TLS passphrase. */
+  default Link open(
+      ConnectionProfile profile, Credentials credentials, LoadedDriver driver, Duration timeout)
+      throws ConnectionException {
+    return open(profile, credentials.password(), driver, timeout);
+  }
+
   /**
    * Opens a connection for an AI agent session, with the driver's loading of local files disabled
    * where the provider supports it.
@@ -163,6 +184,13 @@ interface Servers {
       ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
       throws ConnectionException {
     return open(profile, password, driver, timeout);
+  }
+
+  /** Opens a connection for an AI agent session with full credentials. */
+  default Link openForAgent(
+      ConnectionProfile profile, Credentials credentials, LoadedDriver driver, Duration timeout)
+      throws ConnectionException {
+    return openForAgent(profile, credentials.password(), driver, timeout);
   }
 
   /** An open connection. It serves one call at a time. */
@@ -1540,23 +1568,22 @@ interface Servers {
         });
       } catch (QueryException _) {
         // Given up: what mattered, the statement's end, is said already.
+      } finally {
+        Connector.release(connection); // also when the driver never finishes close()
       }
       return ended;
     }
 
     @Override
     public void abort() {
-      var aborter = Thread.ofVirtual().name("abort a connection").start(() -> {
-        try {
-          connection.abort(Runnable::run);
-        } catch (SQLException | RuntimeException _) {
-          // Not even an abort is possible; the connection is given up all the same.
-        }
-      });
+      var aborter =
+          Thread.ofVirtual().name("abort a connection").start(() -> Connector.abort(connection));
       try {
         aborter.join(Query.GRACE);
       } catch (InterruptedException _) {
         Thread.currentThread().interrupt();
+      } finally {
+        Connector.release(connection);
       }
     }
   }

@@ -4,6 +4,7 @@ import com.rethinkj.ui.App;
 import com.rethinkj.ui.Work;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.connect.ConnectionException;
+import dev.hoori.db.core.connect.Credentials;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.driver.LoadedDriver;
 import dev.hoori.db.core.execution.Abandoned;
@@ -12,7 +13,6 @@ import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import java.time.Duration;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -71,8 +71,8 @@ final class Lane {
   private volatile Servers.Link link; // written on the lane's thread only
   private Exception failed; // why it cannot be used; on the lane's thread only
   private volatile boolean broken; // whether it cannot be used, for the app's thread
-  private Future<?> opening; // the first call, and the copy of the password it is given
-  private char[] copy;
+  private Future<?> opening; // the first call, and the copy of the credentials it is given
+  private Credentials copy;
   private Runnable release = () -> {}; // the hold on the driver, which the closing ends
   private Duration connectTimeout; // what the opening was given to connect in; on the app's thread
   private final Consumer<Exception> lost; // told on the lane's thread when the connection is gone
@@ -96,7 +96,17 @@ final class Lane {
       char[] password,
       LoadedDriver driver,
       Duration timeout) {
-    open(servers, profile, password, driver, timeout, false);
+    open(servers, profile, Credentials.of(password), driver, timeout, false);
+  }
+
+  /** As {@link #open}, with full credentials (DB password, SSH secret, TLS key passphrase). */
+  void open(
+      Servers servers,
+      ConnectionProfile profile,
+      Credentials credentials,
+      LoadedDriver driver,
+      Duration timeout) {
+    open(servers, profile, credentials, driver, timeout, false);
   }
 
   /** As {@link #open}, with driver local-file loading turned off for AI agent sessions. */
@@ -106,13 +116,23 @@ final class Lane {
       char[] password,
       LoadedDriver driver,
       Duration timeout) {
-    open(servers, profile, password, driver, timeout, true);
+    open(servers, profile, Credentials.of(password), driver, timeout, true);
+  }
+
+  /** As {@link #openForAgent}, with full credentials. */
+  void openForAgent(
+      Servers servers,
+      ConnectionProfile profile,
+      Credentials credentials,
+      LoadedDriver driver,
+      Duration timeout) {
+    open(servers, profile, credentials, driver, timeout, true);
   }
 
   private void open(
       Servers servers,
       ConnectionProfile profile,
-      char[] password,
+      Credentials credentials,
       LoadedDriver driver,
       Duration timeout,
       boolean forAgent) {
@@ -120,7 +140,7 @@ final class Lane {
     if (driver != null) {
       release = driver.hold();
     }
-    char[] given = password.clone();
+    var given = credentials.copy();
     copy = given;
     opening = run(Priority.VIEW, () -> {
       try {
@@ -132,7 +152,7 @@ final class Lane {
         fail(e); // the calls behind it fail as it did
         throw e;
       } finally {
-        Arrays.fill(given, '\0');
+        given.wipe();
       }
     });
   }
@@ -464,8 +484,8 @@ final class Lane {
    */
   Thread close(Consumer<Abandoned> ended) {
     for (var dropped : thread.shutdownNow()) {
-      if (dropped == opening) {
-        Arrays.fill(copy, '\0'); // the opening never started
+      if (dropped == opening && copy != null) {
+        copy.wipe(); // the opening never started
       }
       ((Future<?>) dropped).cancel(false);
     }

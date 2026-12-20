@@ -1,5 +1,6 @@
 package dev.hoori.db.core.execution;
 
+import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.KeyedRead;
 import dev.hoori.db.core.data.RowReader;
@@ -589,7 +590,7 @@ public final class Execution implements AutoCloseable {
       lost = !afterStatement(status, ending == Ending.RAN);
     }
     if (lost) {
-      abort();
+      Connector.abort(connection);
       return failure != null ? failure : Failure.connectionLost();
     }
     return failure;
@@ -688,14 +689,6 @@ public final class Execution implements AutoCloseable {
       return true;
     } catch (SQLException _) {
       return false;
-    }
-  }
-
-  private void abort() {
-    try {
-      connection.abort(Runnable::run);
-    } catch (SQLException | RuntimeException _) {
-      // Not even an abort is possible; the connection is given up all the same.
     }
   }
 

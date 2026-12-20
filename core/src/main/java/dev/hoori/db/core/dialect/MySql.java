@@ -25,11 +25,13 @@ import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.nullability.MySqlFamilyNullability;
 import dev.hoori.db.core.nullability.NullabilityDialect;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -278,8 +280,45 @@ public final class MySql extends MySqlFamily {
     }
 
     @Override
+    public TunnelMode tunnelMode() {
+      return TunnelMode.SOCKS5;
+    }
+
+    @Override
+    public Map<String, String> socksProxy(String host, int port) {
+      return Map.of(
+          "socketFactory",
+          "com.mysql.cj.protocol.SocksProxySocketFactory",
+          "socksProxyHost",
+          host,
+          "socksProxyPort",
+          String.valueOf(port),
+          "socksProxyRemoteDns",
+          "true");
+    }
+
+    @Override
     public Map<String, String> tls(Tls tls) {
       return TLS_PROPERTIES.get(tls);
+    }
+
+    @Override
+    public Map<String, String> tlsStores(
+        Tls tls, Path trustStore, Path keyStore, String storePassword, boolean pinnedLeaf) {
+      var props = new LinkedHashMap<>(tls(tls));
+      if (trustStore != null) {
+        props.put("trustCertificateKeyStoreUrl", trustStore.toUri().toString());
+        props.put("trustCertificateKeyStoreType", "PKCS12");
+        props.put("trustCertificateKeyStorePassword", storePassword);
+        props.put("fallbackToSystemTrustStore", OFF);
+      }
+      if (keyStore != null) {
+        props.put("clientCertificateKeyStoreUrl", keyStore.toUri().toString());
+        props.put("clientCertificateKeyStoreType", "PKCS12");
+        props.put("clientCertificateKeyStorePassword", storePassword);
+        props.put("fallbackToSystemKeyStore", OFF);
+      }
+      return props;
     }
 
     // MariaDB Connector/J does not decode the path of the URL and MySQL Connector/J trims it, so

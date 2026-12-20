@@ -440,4 +440,68 @@ class ConnectionProfileTest {
             Problem.USER_HAS_NUL),
         List.copyOf(all.problems()));
   }
+
+  @Test
+  void tlsCertificatePathsAreValidatedWhenTlsIsOn() {
+    var ca = java.nio.file.Path.of("ca.pem").toAbsolutePath().toString();
+    var cert = java.nio.file.Path.of("client.pem").toAbsolutePath().toString();
+    var key = java.nio.file.Path.of("client.key").toAbsolutePath().toString();
+    var verified = FIT.withTls(Tls.VERIFIED);
+    assertEquals(Set.of(), verified.withTlsConfig(new TlsConfig(ca, cert, key)).problems());
+    assertEquals(Set.of(), verified.withTlsConfig(new TlsConfig(ca, cert, "")).problems());
+    assertEquals(
+        Set.of(Problem.TLS_CA_CERT_INVALID),
+        verified.withTlsConfig(new TlsConfig("relative.pem", "", "")).problems());
+    assertEquals(
+        Set.of(Problem.TLS_CLIENT_CERT_MISSING),
+        verified.withTlsConfig(new TlsConfig("", "", key)).problems());
+    assertEquals(
+        Set.of(Problem.TLS_CLIENT_CERT_INVALID, Problem.TLS_CLIENT_KEY_INVALID),
+        verified.withTlsConfig(new TlsConfig("", "c.pem", "k.key")).problems());
+    // Paths are ignored while TLS is off, and CA is ignored while unverified.
+    assertEquals(
+        Set.of(),
+        FIT.withTls(Tls.OFF).withTlsConfig(new TlsConfig("rel", "", "rel")).problems());
+    assertEquals(
+        Set.of(),
+        FIT.withTls(Tls.ENCRYPTED)
+            .withTlsConfig(new TlsConfig("rel", cert, key))
+            .problems());
+  }
+
+  @Test
+  void sshTunnelSettingsAreValidatedWhenEnabled() {
+    var key = java.nio.file.Path.of("id_ed25519").toAbsolutePath().toString();
+    var knownHosts = java.nio.file.Path.of("known_hosts").toAbsolutePath().toString();
+    var valid = SshConfig.OFF
+        .withEnabled(true)
+        .withHost("bastion.example.net")
+        .withUser("deploy")
+        .withKeyFile(key)
+        .withKnownHostsFile(knownHosts);
+    assertEquals(Set.of(), FIT.withSsh(valid).problems());
+    assertEquals(
+        Set.of(),
+        FIT.withSsh(valid.withAuth(SshConfig.Auth.PASSWORD).withKeyFile("")).problems());
+    assertEquals(
+        Set.of(
+            Problem.SSH_HOST_MISSING,
+            Problem.SSH_PORT_OUT_OF_RANGE,
+            Problem.SSH_USER_MISSING,
+            Problem.SSH_KEY_FILE_MISSING,
+            Problem.SSH_KNOWN_HOSTS_INVALID),
+        FIT.withSsh(SshConfig.OFF.withEnabled(true).withPort(0).withKnownHostsFile("rel"))
+            .problems());
+    assertEquals(
+        Set.of(Problem.SSH_HOST_INVALID, Problem.SSH_USER_HAS_NUL, Problem.SSH_KEY_FILE_INVALID),
+        FIT.withSsh(valid.withHost("a/b").withUser("u\0").withKeyFile("rel")).problems());
+    // Disabled SSH ignores incomplete fields.
+    assertEquals(Set.of(), FIT.withSsh(SshConfig.OFF.withHost("bad host")).problems());
+    // MongoDB SRV cannot be combined with SSH.
+    var srv = ConnectionProfile.of(Provider.MONGODB)
+        .withHost("cluster.example.net")
+        .withSrv(true)
+        .withSsh(valid);
+    assertEquals(Set.of(Problem.SSH_WITH_SRV), srv.problems());
+  }
 }

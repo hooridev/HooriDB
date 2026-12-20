@@ -1,5 +1,6 @@
 package dev.hoori.db.core.data;
 
+import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.log.Journal;
@@ -132,7 +133,7 @@ public final class Transactions {
       autoCommit = connection.getAutoCommit();
     } catch (SQLException e) {
       // What it is left in cannot be told: the server rolls back what it did not commit.
-      abort(connection);
+      Connector.abort(connection);
       throw e;
     }
     if (autoCommit) {
@@ -148,7 +149,7 @@ public final class Transactions {
         return null;
       });
     } catch (SQLException _) {
-      abort(connection);
+      Connector.abort(connection);
     }
     if (failed != null) {
       throw failed;
@@ -185,20 +186,12 @@ public final class Transactions {
       ended.set(!commit);
     } catch (SQLException e) {
       // pgjdbc would commit as auto-commit is turned on.
-      abort(connection);
+      Connector.abort(connection);
       if (failed != null) {
         failed.addSuppressed(e);
         throw failed;
       }
       throw e;
-    }
-  }
-
-  private static void abort(Connection connection) {
-    try {
-      connection.abort(Runnable::run);
-    } catch (SQLException | RuntimeException _) {
-      // Not even an abort is possible; the connection is given up all the same.
     }
   }
 }

@@ -11,6 +11,7 @@ import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
+import dev.hoori.db.core.connect.Credentials;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
@@ -71,7 +72,6 @@ import dev.hoori.db.core.types.TableType;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -98,30 +98,44 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
   public Link open(
       ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
       throws ConnectionException {
-    return connect(profile, password, driver, timeout, false);
+    return connect(profile, Credentials.of(password), driver, timeout, false);
+  }
+
+  @Override
+  public Link open(
+      ConnectionProfile profile, Credentials credentials, LoadedDriver driver, Duration timeout)
+      throws ConnectionException {
+    return connect(profile, credentials, driver, timeout, false);
   }
 
   @Override
   public Link openForAgent(
       ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
       throws ConnectionException {
-    return connect(profile, password, driver, timeout, true);
+    return connect(profile, Credentials.of(password), driver, timeout, true);
+  }
+
+  @Override
+  public Link openForAgent(
+      ConnectionProfile profile, Credentials credentials, LoadedDriver driver, Duration timeout)
+      throws ConnectionException {
+    return connect(profile, credentials, driver, timeout, true);
   }
 
   private Link connect(
       ConnectionProfile profile,
-      char[] password,
+      Credentials credentials,
       LoadedDriver driver,
       Duration timeout,
       boolean forAgent)
       throws ConnectionException {
     // What opening sends, as a read-only profile's statement, is logged as the link's calls are.
     var id = profile.id();
-    var secret = new Secret(password.clone());
+    var secret = new Secret(credentials.copy());
     try {
       Journal.Call<Link, ConnectionException> call = () -> forAgent
-          ? servers.openForAgent(profile, password, driver, timeout)
-          : servers.open(profile, password, driver, timeout);
+          ? servers.openForAgent(profile, credentials, driver, timeout)
+          : servers.open(profile, credentials, driver, timeout);
       var link =
           log.on() ? Journal.recording(sent -> secret.log(log, id, sent, null), call) : call.call();
       return new RecordedLink(link, id, secret, log);
@@ -132,20 +146,24 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
   }
 
   /**
-   * The connection's password, as long as what its link sends is logged: work that outlives the
-   * link, as a give-up whose worker the server keeps waiting, logs nothing once it is wiped, as the
-   * password could no longer be found in what it sent.
+   * The connection's secrets, as long as what its link sends is logged: work that outlives the
+   * link, as a give-up whose worker the server keeps waiting, logs nothing once they are wiped, as
+   * secrets could no longer be found in what it sent.
    */
   static final class Secret {
 
-    private final char[] password;
+    private final Credentials credentials;
     private boolean wiped;
 
     Secret(char[] password) {
-      this.password = password;
+      this(Credentials.of(password));
     }
 
-    // Logs the entry without the password, unless the password went.
+    Secret(Credentials credentials) {
+      this.credentials = credentials;
+    }
+
+    // Logs the entry without any secret, unless the secrets went.
     void log(StatementLog log, UUID connection, Sent sent, String database) {
       Sent checked;
       synchronized (this) {
@@ -157,28 +175,28 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
       log.add(new Logged(connection, checked));
     }
 
-    // The entry as it is logged: on the database it was sent to, and without what holds the
-    // password, in its text, its database or its failure's message; a file's statement cut short
-    // once the whole of it was looked at for the password.
+    // The entry as it is logged: on the database it was sent to, and without what holds any
+    // secret, in its text, its database or its failure's message; a file's statement cut short
+    // once the whole of it was looked at for secrets.
     private Sent checked(Sent sent, String database) {
       var on = sent.database() != null ? sent.database() : database;
-      if (on != null && Probe.contains(on, password)) {
+      if (on != null && credentials.appearsIn(on)) {
         on = null;
       }
-      var text = Probe.contains(sent.text(), password) ? WITHHELD : sent.text();
+      var text = credentials.appearsIn(sent.text()) ? WITHHELD : sent.text();
       if (sent.purpose() == Purpose.FILE) {
         text = shortened(text);
       }
-      var outcome = sent.outcome() instanceof Outcome.Failed(String message)
-              && Probe.contains(message, password)
-          ? new Outcome.Failed(ConnectionException.WITHHELD)
-          : sent.outcome();
+      var outcome =
+          sent.outcome() instanceof Outcome.Failed(String message) && credentials.appearsIn(message)
+              ? new Outcome.Failed(ConnectionException.WITHHELD)
+              : sent.outcome();
       return new Sent(sent.at(), sent.purpose(), on, text, sent.took(), outcome);
     }
 
     synchronized void wipe() {
       wiped = true;
-      Arrays.fill(password, '\0');
+      credentials.wipe();
     }
   }
 
