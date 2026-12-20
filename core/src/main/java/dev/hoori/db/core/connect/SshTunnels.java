@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 final class SshTunnels {
 
-  private static final byte[] SALT = randomSalt();
+  private static final byte[] SALT = SecureRandom.getSeed(32);
   private static final Map<Key, Entry> SHARED = new HashMap<>();
 
   private SshTunnels() {}
@@ -148,11 +148,5 @@ final class SshTunnels {
     } finally {
       Arrays.fill(bytes, (byte) 0);
     }
-  }
-
-  private static byte[] randomSalt() {
-    byte[] salt = new byte[32];
-    new SecureRandom().nextBytes(salt);
-    return salt;
   }
 }

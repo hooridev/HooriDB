@@ -387,7 +387,9 @@ final class CatalogTree {
           live.work = null;
           live.handover = null;
           var taken = given.takeAll();
-          resolveSecrets(s, live, taken.password(), taken.sshSecret(), taken.tlsPassphrase());
+          if (taken != null) {
+            resolveSecrets(s, live, taken.password, taken.sshSecret, taken.tlsPassphrase);
+          }
         },
         _ -> {
           live.work = null;

@@ -1,5 +1,8 @@
 package dev.hoori.db.core.connect;
 
+import com.jcraft.jsch.JSch;
+import com.jcraft.jsch.JSchException;
+import com.jcraft.jsch.KeyPair;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -7,27 +10,19 @@ import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
-import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
-import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import javax.crypto.Cipher;
 import javax.crypto.EncryptedPrivateKeyInfo;
 import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
-import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Parses client private keys from PEM (unencrypted or encrypted PKCS#8, PKCS#1 RSA, SEC1 EC,
- * including legacy OpenSSL {@code DEK-Info} encryption) or raw DER PKCS#8 without external crypto
- * libraries.
+ * including traditional OpenSSL encryption) or raw DER PKCS#8.
  */
 final class PrivateKeys {
 
@@ -39,9 +34,8 @@ final class PrivateKeys {
   private static final String LABEL_PKCS8_ENC = "ENCRYPTED " + LABEL_PKCS8;
   private static final String LABEL_RSA = "RSA " + LABEL_PKCS8;
   private static final String LABEL_EC = "EC " + LABEL_PKCS8;
-  private static final String AES_CBC = "AES/CBC/PKCS5Padding";
 
-  // ASN.1 DER: SEQUENCE { OID 1.2.840.113549.1.1.1 (rsaEncryption), NULL }
+  // The RSA algorithm identifier includes a NULL parameter in PKCS#8.
   private static final byte[] RSA_ALG_ID = {
     0x30,
     0x0d,
@@ -59,14 +53,14 @@ final class PrivateKeys {
     0x05,
     0x00
   };
-  // ASN.1 DER: OID 1.2.840.10045.2.1 (id-ecPublicKey)
+  // The EC algorithm identifier also needs the curve from the key.
   private static final byte[] EC_OID = {0x06, 0x07, 0x2a, (byte) 0x86, 0x48, (byte) 0xce, 0x3d, 2, 1
   };
   private static final byte[] VERSION_ZERO = {0x02, 0x01, 0x00};
 
   private PrivateKeys() {}
 
-  record PemBlock(String label, Map<String, String> headers, byte[] der) {}
+  private record PemBlock(String label, int start, int end, boolean encrypted) {}
 
   /** Reads a private key from raw file bytes (PEM or DER PKCS#8). */
   static PrivateKey parse(byte[] bytes, char[] passphrase) throws GeneralSecurityException {
@@ -74,14 +68,20 @@ final class PrivateKeys {
     if (block == null) {
       return decodePkcs8(bytes);
     }
-    return switch (block.label()) {
-      case LABEL_PKCS8 -> decodePkcs8(block.der());
-      case LABEL_PKCS8_ENC -> decodeEncryptedPkcs8(block.der(), passphrase);
-      case LABEL_RSA -> decodeRsa(decryptLegacyIfNeeded(block, passphrase));
-      case LABEL_EC -> decodeEc(decryptLegacyIfNeeded(block, passphrase));
-      default ->
-        throw new GeneralSecurityException("Unsupported private key format: " + block.label());
-    };
+    byte[] der = block.encrypted()
+        ? decryptTraditional(Arrays.copyOfRange(bytes, block.start(), block.end()), passphrase)
+        : decodePem(bytes, block.start(), block.end());
+    try {
+      return switch (block.label()) {
+        case LABEL_PKCS8 -> decodePkcs8(der);
+        case LABEL_PKCS8_ENC -> decodeEncryptedPkcs8(der, passphrase);
+        case LABEL_RSA -> decodeRsa(der);
+        case LABEL_EC -> decodeEc(der);
+        default -> throw new GeneralSecurityException("Unsupported private key format.");
+      };
+    } finally {
+      Arrays.fill(der, (byte) 0);
+    }
   }
 
   /** Whether the raw bytes contain a recognized PEM private key block. */
@@ -109,7 +109,8 @@ final class PrivateKeys {
         return null;
       }
       if (isKeyLabel(label)) {
-        return parsePemBody(label, text.substring(labelEnd + PEM_SUFFIX.length(), end));
+        int header = text.indexOf("DEK-Info:", labelEnd);
+        return new PemBlock(label, start, end + endMarker.length(), header >= 0 && header < end);
       }
       pos = end + endMarker.length();
     }
@@ -123,21 +124,24 @@ final class PrivateKeys {
         || label.equals(LABEL_EC);
   }
 
-  private static PemBlock parsePemBody(String label, String body) {
-    var headers = new LinkedHashMap<String, String>();
-    var base64 = new StringBuilder();
-    for (var raw : body.split("\\R")) {
-      var line = raw.strip();
-      int colon = line.indexOf(':');
-      if (colon > 0 && base64.isEmpty()) {
-        headers.put(
-            line.substring(0, colon).strip().toLowerCase(Locale.ROOT),
-            line.substring(colon + 1).strip());
-      } else if (!line.isEmpty()) {
-        base64.append(line);
-      }
+  // Decode a single unencrypted PEM block without making a String of the decrypted key.
+  private static byte[] decodePem(byte[] bytes, int start, int end) {
+    while (start < end && bytes[start] != '\n') {
+      start++;
     }
-    return new PemBlock(label, headers, Base64.getDecoder().decode(base64.toString()));
+    byte[] body = new byte[end - start];
+    int length = 0;
+    try {
+      for (int i = start; i < end && bytes[i] != '-'; i++) {
+        if (!Character.isWhitespace(bytes[i])) {
+          body[length++] = bytes[i];
+        }
+      }
+      var decoded = Base64.getDecoder().decode(ByteBuffer.wrap(body, 0, length));
+      return decoded.array();
+    } finally {
+      Arrays.fill(body, (byte) 0);
+    }
   }
 
   private static PrivateKey decodePkcs8(byte[] der) throws GeneralSecurityException {
@@ -176,72 +180,41 @@ final class PrivateKeys {
     }
   }
 
-  private static byte[] decryptLegacyIfNeeded(PemBlock block, char[] passphrase)
+  // Traditional OpenSSL PEM uses a fixed legacy KDF. Leave this import format to JSch.
+  private static byte[] decryptTraditional(byte[] pem, char[] passphrase)
       throws GeneralSecurityException {
-    var dekInfo = block.headers().get("dek-info");
-    if (dekInfo == null) {
-      return block.der();
-    }
-    int comma = dekInfo.indexOf(',');
-    if (comma <= 0) {
-      throw new GeneralSecurityException("Invalid PEM DEK-Info header.");
-    }
-    var cipherName = dekInfo.substring(0, comma).strip().toUpperCase(Locale.ROOT);
-    byte[] iv = HexFormat.of().parseHex(dekInfo.substring(comma + 1).strip());
-    var spec = legacyCipher(cipherName);
-    byte[] keyBytes = evpBytesToKey(passphrase, iv, spec.keyLength());
-    try {
-      var cipher = Cipher.getInstance(spec.transformation());
-      cipher.init(
-          Cipher.DECRYPT_MODE,
-          new SecretKeySpec(keyBytes, spec.algorithm()),
-          new IvParameterSpec(iv));
-      return cipher.doFinal(block.der());
-    } catch (GeneralSecurityException e) {
-      throw passphraseFailure(passphrase, e);
-    } finally {
-      Arrays.fill(keyBytes, (byte) 0);
-    }
-  }
-
-  private record LegacyCipher(String algorithm, String transformation, int keyLength) {}
-
-  private static LegacyCipher legacyCipher(String name) throws GeneralSecurityException {
-    return switch (name) {
-      case "AES-128-CBC" -> new LegacyCipher("AES", AES_CBC, 16);
-      case "AES-192-CBC" -> new LegacyCipher("AES", AES_CBC, 24);
-      case "AES-256-CBC" -> new LegacyCipher("AES", AES_CBC, 32);
-      case "DES-EDE3-CBC" -> new LegacyCipher("DESede", "DESede/CBC/PKCS5Padding", 24);
-      default -> throw new GeneralSecurityException("Unsupported PEM key cipher: " + name);
-    };
-  }
-
-  // OpenSSL EVP_BytesToKey with MD5 and the first 8 bytes of IV as salt.
-  private static byte[] evpBytesToKey(char[] passphrase, byte[] iv, int keyLength)
-      throws GeneralSecurityException {
-    var salt = Arrays.copyOf(iv, Math.min(8, iv.length));
-    byte[] pwBytes = utf8Bytes(passphrase);
-    var md5 = MessageDigest.getInstance("MD5"); // Required only to import existing legacy PEM keys.
-    byte[] derived = new byte[keyLength];
-    byte[] previous = new byte[0];
-    int offset = 0;
-    try {
-      while (offset < keyLength) {
-        md5.reset();
-        if (previous.length > 0) {
-          md5.update(previous);
-        }
-        md5.update(pwBytes);
-        md5.update(salt);
-        previous = md5.digest();
-        int take = Math.min(previous.length, keyLength - offset);
-        System.arraycopy(previous, 0, derived, offset, take);
-        offset += take;
+    byte[] password = utf8Bytes(passphrase);
+    KeyPair pair = null;
+    try (var plain = new PlainPem(pem.length)) {
+      pair = KeyPair.load(new JSch(), pem, null);
+      if (!pair.isEncrypted() || !pair.decrypt(password)) {
+        throw passphraseFailure(passphrase, null);
       }
-      return derived;
+      pair.writePrivateKey(plain);
+      return plain.decode();
+    } catch (JSchException e) {
+      throw new GeneralSecurityException("Could not import the encrypted PEM private key.", e);
     } finally {
-      Arrays.fill(pwBytes, (byte) 0);
-      Arrays.fill(previous, (byte) 0);
+      Arrays.fill(password, (byte) 0);
+      Arrays.fill(pem, (byte) 0);
+      if (pair != null) {
+        pair.dispose();
+      }
+    }
+  }
+
+  private static final class PlainPem extends ByteArrayOutputStream {
+    PlainPem(int capacity) {
+      super(capacity);
+    }
+
+    byte[] decode() {
+      return decodePem(buf, 0, count);
+    }
+
+    @Override
+    public void close() {
+      Arrays.fill(buf, (byte) 0);
     }
   }
 
@@ -267,7 +240,7 @@ final class PrivateKeys {
     return KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(pkcs8));
   }
 
-  // SEC1 ECPrivateKey: SEQUENCE { version INTEGER(1), privateKey OCTET STRING, [0] EXPLICIT OID }
+  // The context-specific tag zero identifies the curve parameters in SEC1.
   private static byte[] extractSec1CurveOid(byte[] sec1) throws GeneralSecurityException {
     var outer = readTlv(sec1, 0);
     if (outer.tag() != 0x30) {

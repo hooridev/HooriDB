@@ -1,5 +1,6 @@
 package dev.hoori.db.core.connect;
 
+import dev.hoori.db.core.AppFolders;
 import dev.hoori.db.core.PrivateFiles;
 import dev.hoori.db.core.connect.ConnectionException.Failure;
 import dev.hoori.db.core.connection.Tls;
@@ -110,21 +111,26 @@ public final class TlsMaterial {
       return TempStores.NONE;
     }
     char[] storePassword = randomPassword();
+    Path directory = null;
     Path trustFile = null;
     Path keyFile = null;
     try {
+      var data = Files.createDirectories(AppFolders.find().data());
+      directory = Files.createTempDirectory(data, ".tls-");
       if (needTrust) {
-        trustFile = writeStore(trustStore(trustCerts), storePassword, "hooridb-trust-");
+        trustFile = directory.resolve("trust.p12");
+        writeStore(trustStore(trustCerts), storePassword, trustFile);
       }
       if (needKey) {
-        keyFile = writeStore(
-            keyStore(clientKey, clientChain, storePassword), storePassword, "hooridb-key-");
+        keyFile = directory.resolve("client.p12");
+        writeStore(keyStore(clientKey, clientChain, storePassword), storePassword, keyFile);
       }
-      return new TempStores(trustFile, keyFile, storePassword);
+      return new TempStores(directory, trustFile, keyFile, storePassword);
     } catch (GeneralSecurityException | IOException e) {
       Arrays.fill(storePassword, '\0');
       deleteQuietly(trustFile);
       deleteQuietly(keyFile);
+      deleteQuietly(directory);
       throw new ConnectionException(
           Failure.TLS_CONFIG_INVALID, "Could not prepare TLS keystores: " + e.getMessage(), e);
     }
@@ -133,13 +139,15 @@ public final class TlsMaterial {
   /** Ephemeral PKCS#12 truststore/keystore files deleted on {@link #close()}. */
   public static final class TempStores implements AutoCloseable {
 
-    static final TempStores NONE = new TempStores(null, null, new char[0]);
+    static final TempStores NONE = new TempStores(null, null, null, new char[0]);
 
+    private final Path directory;
     private final Path trustFile;
     private final Path keyFile;
     private final char[] password;
 
-    private TempStores(Path trustFile, Path keyFile, char[] password) {
+    private TempStores(Path directory, Path trustFile, Path keyFile, char[] password) {
+      this.directory = directory;
       this.trustFile = trustFile;
       this.keyFile = keyFile;
       this.password = password;
@@ -163,6 +171,7 @@ public final class TlsMaterial {
       Arrays.fill(password, '\0');
       deleteQuietly(trustFile);
       deleteQuietly(keyFile);
+      deleteQuietly(directory);
     }
   }
 
@@ -383,19 +392,11 @@ public final class TlsMaterial {
     return store;
   }
 
-  private static Path writeStore(KeyStore store, char[] password, String prefix)
+  private static void writeStore(KeyStore store, char[] password, Path file)
       throws GeneralSecurityException, IOException {
     var out = new ByteArrayOutputStream();
     store.store(out, password);
-    var file = Files.createTempFile(prefix, ".p12");
-    try {
-      PrivateFiles.restrict(file);
-      PrivateFiles.write(file, ByteBuffer.wrap(out.toByteArray()));
-      return file;
-    } catch (IOException e) {
-      deleteQuietly(file);
-      throw e;
-    }
+    PrivateFiles.write(file, ByteBuffer.wrap(out.toByteArray()));
   }
 
   private static char[] randomPassword() {

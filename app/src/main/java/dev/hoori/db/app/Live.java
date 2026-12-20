@@ -217,58 +217,58 @@ final class Live {
    * wipes them, should the app's side be cancelled before it takes them.
    */
   static final class Handover {
-    record Taken(char[] password, char[] sshSecret, char[] tlsPassphrase) {}
+    static final class Taken {
+      char[] password;
+      char[] sshSecret;
+      char[] tlsPassphrase;
+    }
 
-    private char[] password;
-    private char[] sshSecret;
-    private char[] tlsPassphrase;
-    private boolean closed;
+    private Taken pending = new Taken();
 
     Handover(char[] password, char[] sshSecret, char[] tlsPassphrase) {
-      this.password = password;
-      this.sshSecret = sshSecret;
-      this.tlsPassphrase = tlsPassphrase;
+      pending.password = password;
+      pending.sshSecret = sshSecret;
+      pending.tlsPassphrase = tlsPassphrase;
     }
 
     synchronized void put(char[] given) {
-      if (closed) {
+      if (pending == null) {
         Arrays.fill(given, '\0');
       } else {
-        password = given;
+        pending.password = given;
       }
     }
 
     synchronized void putSshSecret(char[] given) {
-      if (closed) {
+      if (pending == null) {
         Arrays.fill(given, '\0');
       } else {
-        sshSecret = given;
+        pending.sshSecret = given;
       }
     }
 
     synchronized void putTlsPassphrase(char[] given) {
-      if (closed) {
+      if (pending == null) {
         Arrays.fill(given, '\0');
       } else {
-        tlsPassphrase = given;
+        pending.tlsPassphrase = given;
       }
     }
 
     /** The secrets, which the caller owns now; each field is null if none was stored. */
     synchronized Taken takeAll() {
-      closed = true;
-      var taken = new Taken(password, sshSecret, tlsPassphrase);
-      password = null;
-      sshSecret = null;
-      tlsPassphrase = null;
+      var taken = pending;
+      pending = null;
       return taken;
     }
 
     synchronized void drop() {
-      var taken = takeAll();
-      wipe(taken.password());
-      wipe(taken.sshSecret());
-      wipe(taken.tlsPassphrase());
+      if (pending != null) {
+        wipe(pending.password);
+        wipe(pending.sshSecret);
+        wipe(pending.tlsPassphrase);
+        pending = null;
+      }
     }
 
     private static void wipe(char[] value) {

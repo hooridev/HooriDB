@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import dev.hoori.db.core.AppFolders;
 import dev.hoori.db.core.connect.ConnectionException.Failure;
 import dev.hoori.db.core.connection.Tls;
 import dev.hoori.db.core.connection.TlsConfig;
@@ -16,6 +17,8 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Unit tests for parsing PEM/DER/PKCS#12 certificates and private keys in {@link TlsMaterial}. */
 class TlsMaterialTest {
@@ -35,69 +38,90 @@ class TlsMaterialTest {
   }
 
   @Test
-  void loadsCaBundleAndClientKeysInAllSupportedFormats() throws Exception {
+  void loadsCaBundleAndUnencryptedRsaKeys() throws Exception {
     assumeOpenSsl();
-    var ca1 = dir.resolve("ca1.pem");
-    var ca2 = dir.resolve("ca2.pem");
+    var ca = dir.resolve("ca.pem");
+    var cert = dir.resolve("client.crt");
+    var key = dir.resolve("client.key");
     var caBundle = dir.resolve("ca-bundle.pem");
+    var pkcs1 = dir.resolve("rsa-pkcs1.key");
+    var der = dir.resolve("rsa.pk8");
+    generateRsa(ca, dir.resolve("ca.key"));
+    generateRsa(cert, key);
+    Files.writeString(caBundle, Files.readString(ca) + "\n" + Files.readString(cert));
+    openssl("rsa", "-in", key.toString(), "-traditional", "-out", pkcs1.toString());
+    openssl(
+        "pkcs8",
+        "-topk8",
+        "-nocrypt",
+        "-outform",
+        "DER",
+        "-in",
+        key.toString(),
+        "-out",
+        der.toString());
+    for (var file : new Path[] {key, pkcs1, der}) {
+      assertLoaded(
+          new TlsConfig(caBundle.toString(), cert.toString(), file.toString()), new char[0]);
+    }
+  }
+
+  @Test
+  void loadsEcAndEd25519Keys() throws Exception {
+    assumeOpenSsl();
+    var ecSec1 = dir.resolve("ec-sec1.key");
+    var edKey = dir.resolve("ed25519.key");
+    openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", ecSec1.toString());
+    openssl("genpkey", "-algorithm", "Ed25519", "-out", edKey.toString());
+    for (var key : new Path[] {ecSec1, edKey}) {
+      var cert = certificateFor(key);
+      assertLoaded(new TlsConfig(cert.toString(), cert.toString(), key.toString()), new char[0]);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"rsa", "ec"})
+  void importsTraditionalEncryptedPemKeys(String algorithm) throws Exception {
+    assumeOpenSsl();
+    var key = dir.resolve("plain.key");
+    var encrypted = dir.resolve("encrypted.key");
+    var combined = dir.resolve("combined.pem");
+    if (algorithm.equals("rsa")) {
+      openssl("genrsa", "-out", key.toString(), "2048");
+    } else {
+      openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key.toString());
+    }
+    var cert = certificateFor(key);
+    openssl(
+        "pkey",
+        "-in",
+        key.toString(),
+        "-traditional",
+        "-aes256",
+        "-passout",
+        "pass:" + new String(PASS),
+        "-out",
+        encrypted.toString());
+    var config = new TlsConfig(cert.toString(), cert.toString(), encrypted.toString());
+    assertLoaded(config, PASS);
+    Files.writeString(combined, Files.readString(cert) + "\n" + Files.readString(encrypted));
+    assertLoaded(new TlsConfig(cert.toString(), combined.toString(), ""), PASS);
+    var error = assertThrows(
+        ConnectionException.class,
+        () -> TlsMaterial.load(Tls.VERIFIED, config, "wrong".toCharArray()));
+    assertEquals(Failure.TLS_CONFIG_INVALID, error.failure());
+    assertTrue(error.detail().contains("passphrase"), error.detail());
+  }
+
+  @Test
+  void loadsEncryptedPkcs8CombinedPemAndPkcs12AndRejectsBadPassphrases() throws Exception {
+    assumeOpenSsl();
+    var rsaCert = dir.resolve("rsa.crt");
     var rsaPkcs8 = dir.resolve("rsa-pkcs8.key");
     var rsaPkcs8Enc = dir.resolve("rsa-pkcs8-enc.key");
-    var rsaPkcs1 = dir.resolve("rsa-pkcs1.key");
-    var rsaPkcs1Enc = dir.resolve("rsa-pkcs1-enc.key");
-    var rsaDer = dir.resolve("rsa.pk8");
-    var rsaCert = dir.resolve("rsa.crt");
     var rsaCombined = dir.resolve("rsa-combined.pem");
     var rsaP12 = dir.resolve("rsa.p12");
-    var ecSec1 = dir.resolve("ec-sec1.key");
-    var ecCert = dir.resolve("ec.crt");
-    var edKey = dir.resolve("ed25519.key");
-    var edCert = dir.resolve("ed25519.crt");
-
-    openssl(
-        "req",
-        "-x509",
-        "-newkey",
-        "rsa:2048",
-        "-nodes",
-        "-keyout",
-        dir.resolve("ca1.key").toString(),
-        "-out",
-        ca1.toString(),
-        "-days",
-        "1",
-        "-subj",
-        "/CN=TestCA1");
-    openssl(
-        "req",
-        "-x509",
-        "-newkey",
-        "rsa:2048",
-        "-nodes",
-        "-keyout",
-        dir.resolve("ca2.key").toString(),
-        "-out",
-        ca2.toString(),
-        "-days",
-        "1",
-        "-subj",
-        "/CN=TestCA2");
-    Files.writeString(caBundle, Files.readString(ca1) + "\n" + Files.readString(ca2));
-
-    // RSA PKCS#8 + cert + converted formats
-    openssl(
-        "req",
-        "-x509",
-        "-newkey",
-        "rsa:2048",
-        "-nodes",
-        "-keyout",
-        rsaPkcs8.toString(),
-        "-out",
-        rsaCert.toString(),
-        "-days",
-        "1",
-        "-subj",
-        "/CN=client-rsa");
+    generateRsa(rsaCert, rsaPkcs8);
     openssl(
         "pkcs8",
         "-topk8",
@@ -111,27 +135,6 @@ class TlsMaterialTest {
         "hmacWithSHA256",
         "-passout",
         "pass:" + new String(PASS));
-    openssl("rsa", "-in", rsaPkcs8.toString(), "-traditional", "-out", rsaPkcs1.toString());
-    openssl(
-        "rsa",
-        "-in",
-        rsaPkcs8.toString(),
-        "-traditional",
-        "-aes256",
-        "-passout",
-        "pass:" + new String(PASS),
-        "-out",
-        rsaPkcs1Enc.toString());
-    openssl(
-        "pkcs8",
-        "-topk8",
-        "-nocrypt",
-        "-outform",
-        "DER",
-        "-in",
-        rsaPkcs8.toString(),
-        "-out",
-        rsaDer.toString());
     Files.writeString(rsaCombined, Files.readString(rsaCert) + "\n" + Files.readString(rsaPkcs8));
     openssl(
         "pkcs12",
@@ -144,58 +147,11 @@ class TlsMaterialTest {
         rsaP12.toString(),
         "-passout",
         "pass:" + new String(PASS));
+    assertLoaded(
+        new TlsConfig(rsaCert.toString(), rsaCert.toString(), rsaPkcs8Enc.toString()), PASS);
+    assertLoaded(new TlsConfig(rsaCert.toString(), rsaCombined.toString(), ""), new char[0]);
+    assertLoaded(new TlsConfig(rsaCert.toString(), rsaP12.toString(), ""), PASS);
 
-    // EC SEC1 + cert
-    openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", ecSec1.toString());
-    openssl(
-        "req",
-        "-x509",
-        "-new",
-        "-key",
-        ecSec1.toString(),
-        "-out",
-        ecCert.toString(),
-        "-days",
-        "1",
-        "-subj",
-        "/CN=client-ec");
-
-    // Ed25519 PKCS#8 + cert
-    openssl("genpkey", "-algorithm", "Ed25519", "-out", edKey.toString());
-    openssl(
-        "req",
-        "-x509",
-        "-new",
-        "-key",
-        edKey.toString(),
-        "-out",
-        edCert.toString(),
-        "-days",
-        "1",
-        "-subj",
-        "/CN=client-ed");
-
-    // Unencrypted PKCS#8, PKCS#1, DER, SEC1 EC, Ed25519
-    assertLoaded(
-        new TlsConfig(caBundle.toString(), rsaCert.toString(), rsaPkcs8.toString()), new char[0]);
-    assertLoaded(
-        new TlsConfig(caBundle.toString(), rsaCert.toString(), rsaPkcs1.toString()), new char[0]);
-    assertLoaded(
-        new TlsConfig(caBundle.toString(), rsaCert.toString(), rsaDer.toString()), new char[0]);
-    assertLoaded(
-        new TlsConfig(caBundle.toString(), ecCert.toString(), ecSec1.toString()), new char[0]);
-    assertLoaded(
-        new TlsConfig(caBundle.toString(), edCert.toString(), edKey.toString()), new char[0]);
-
-    // Encrypted PKCS#8, legacy encrypted PKCS#1, combined PEM, PKCS#12
-    assertLoaded(
-        new TlsConfig(caBundle.toString(), rsaCert.toString(), rsaPkcs8Enc.toString()), PASS);
-    assertLoaded(
-        new TlsConfig(caBundle.toString(), rsaCert.toString(), rsaPkcs1Enc.toString()), PASS);
-    assertLoaded(new TlsConfig(caBundle.toString(), rsaCombined.toString(), ""), new char[0]);
-    assertLoaded(new TlsConfig(caBundle.toString(), rsaP12.toString(), ""), PASS);
-
-    // Wrong or missing passphrase fails cleanly as TLS_CONFIG_INVALID
     var wrongPkcs8 = assertThrows(
         ConnectionException.class,
         () -> TlsMaterial.load(
@@ -216,8 +172,10 @@ class TlsMaterialTest {
         () -> TlsMaterial.load(
             Tls.VERIFIED, new TlsConfig("", rsaP12.toString(), ""), "wrong".toCharArray()));
     assertEquals(Failure.TLS_CONFIG_INVALID, wrongP12.failure());
+  }
 
-    // Missing file fails cleanly
+  @Test
+  void missingCertificateIsAConfigurationError() {
     var missingFile = assertThrows(
         ConnectionException.class,
         () -> TlsMaterial.load(
@@ -241,6 +199,34 @@ class TlsMaterialTest {
     assumeOpenSsl();
     var cert = dir.resolve("c.pem");
     var key = dir.resolve("k.pem");
+    generateRsa(cert, key);
+    var material = TlsMaterial.load(
+        Tls.VERIFIED, new TlsConfig(cert.toString(), cert.toString(), key.toString()), new char[0]);
+    Path trustFile;
+    Path keyFile;
+    try (var stores = material.tempStores(null)) {
+      trustFile = stores.trustFile();
+      keyFile = stores.keyFile();
+      assertEquals(AppFolders.find().data(), trustFile.getParent().getParent());
+      assertEquals(trustFile.getParent(), keyFile.getParent());
+      assertTrue(Files.isRegularFile(trustFile));
+      assertTrue(Files.isRegularFile(keyFile));
+      if (trustFile.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+        assertEquals(
+            PosixFilePermissions.fromString("rwx------"),
+            Files.getPosixFilePermissions(trustFile.getParent()));
+        assertEquals(
+            PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(trustFile));
+        assertEquals(
+            PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(keyFile));
+      }
+    }
+    assertFalse(Files.exists(trustFile));
+    assertFalse(Files.exists(keyFile));
+    assertFalse(Files.exists(trustFile.getParent()));
+  }
+
+  private static void generateRsa(Path cert, Path key) throws Exception {
     openssl(
         "req",
         "-x509",
@@ -254,25 +240,24 @@ class TlsMaterialTest {
         "-days",
         "1",
         "-subj",
-        "/CN=temp-test");
-    var material = TlsMaterial.load(
-        Tls.VERIFIED, new TlsConfig(cert.toString(), cert.toString(), key.toString()), new char[0]);
-    Path trustFile;
-    Path keyFile;
-    try (var stores = material.tempStores(null)) {
-      trustFile = stores.trustFile();
-      keyFile = stores.keyFile();
-      assertTrue(Files.isRegularFile(trustFile));
-      assertTrue(Files.isRegularFile(keyFile));
-      if (trustFile.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-        assertEquals(
-            PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(trustFile));
-        assertEquals(
-            PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(keyFile));
-      }
-    }
-    assertFalse(Files.exists(trustFile));
-    assertFalse(Files.exists(keyFile));
+        "/CN=" + cert.getFileName());
+  }
+
+  private Path certificateFor(Path key) throws Exception {
+    var cert = dir.resolve(key.getFileName() + ".crt");
+    openssl(
+        "req",
+        "-x509",
+        "-new",
+        "-key",
+        key.toString(),
+        "-out",
+        cert.toString(),
+        "-days",
+        "1",
+        "-subj",
+        "/CN=client");
+    return cert;
   }
 
   private static void assertLoaded(TlsConfig config, char[] pass) throws Exception {

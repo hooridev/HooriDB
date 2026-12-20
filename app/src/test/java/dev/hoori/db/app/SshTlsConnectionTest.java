@@ -2,8 +2,10 @@ package dev.hoori.db.app;
 
 import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.TreeText.line;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
@@ -229,16 +231,23 @@ class SshTlsConnectionTest {
     var saved = profiles.getFirst();
     assertEquals(Tls.VERIFIED, saved.tls());
     assertEquals(new TlsConfig(caFile, clientCert, clientKey), saved.tlsConfig());
-    assertTrue(saved.ssh().enabled());
-    assertEquals("bastion.example.com", saved.ssh().host());
-    assertEquals(2222, saved.ssh().port());
-    assertEquals("ops", saved.ssh().user());
-    assertEquals(SshConfig.Auth.KEY, saved.ssh().auth());
-    assertEquals(sshKey, saved.ssh().keyFile());
-    assertEquals(SshConfig.HostKey.VERIFY, saved.ssh().hostKey());
-    assertEquals(knownHosts, saved.ssh().knownHostsFile());
+    assertEquals(
+        new SshConfig(
+            true,
+            "bastion.example.com",
+            2222,
+            "ops",
+            SshConfig.Auth.KEY,
+            sshKey,
+            SshConfig.HostKey.VERIFY,
+            knownHosts),
+        saved.ssh());
 
-    // All three secrets are stored in keyring under distinct keys, never in workspace JSON.
+    assertOnlyInKeyring(saved);
+    assertDuplicateAndDelete(app, saved);
+  }
+
+  private void assertOnlyInKeyring(ConnectionProfile saved) throws IOException {
     assertEquals(DB_SECRET, secrets.stored.get(SecretKeys.databasePassword(saved.id())));
     assertEquals(SSH_SECRET, secrets.stored.get(SecretKeys.sshSecret(saved)));
     assertEquals(TLS_SECRET, secrets.stored.get(SecretKeys.tlsPassphrase(saved.id())));
@@ -246,7 +255,10 @@ class SshTlsConnectionTest {
     assertFalse(json.contains(DB_SECRET));
     assertFalse(json.contains(SSH_SECRET));
     assertFalse(json.contains(TLS_SECRET));
+  }
 
+  private void assertDuplicateAndDelete(App<State> app, ConnectionProfile saved)
+      throws IOException {
     // Duplicating preserves TLS and SSH config without copying secrets.
     run(app, menu("prod-bastion", "Profile", "Duplicate") + SETTLE);
     var both = stored();
@@ -356,6 +368,22 @@ class SshTlsConnectionTest {
     assertTrue(line(tlsBad, "role=tab label=\"Security & access\"").contains("selected"), tlsBad);
     assertFalse(tlsBad.contains(TLS_SECRET), tlsBad);
     assertTrue(tlsBad.contains("TLS configuration could not be loaded"), tlsBad);
+  }
+
+  @Test
+  void cancellingAKeyringReadWipesPendingAndLateSecrets() {
+    var db = DB_SECRET.toCharArray();
+    var ssh = SSH_SECRET.toCharArray();
+    var tls = TLS_SECRET.toCharArray();
+    var handover = new Live.Handover(db, null, null);
+    handover.putSshSecret(ssh);
+    handover.drop();
+    handover.putTlsPassphrase(tls);
+
+    assertNull(handover.takeAll());
+    assertArrayEquals(new char[db.length], db);
+    assertArrayEquals(new char[ssh.length], ssh);
+    assertArrayEquals(new char[tls.length], tls);
   }
 
   @Test

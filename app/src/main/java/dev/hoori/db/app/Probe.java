@@ -162,7 +162,7 @@ final class Probe {
         usesTlsPassphrase(profile),
         d.tlsPassphrase,
         () -> s.rememberedTlsPassphraseCopy(id),
-        !d.isNew ? s.secrets() : null,
+        d.isNew ? null : s.secrets(),
         SecretKeys.tlsPassphrase(id));
     var tester = s.tester;
     var timeout = s.settings.connectTimeout();

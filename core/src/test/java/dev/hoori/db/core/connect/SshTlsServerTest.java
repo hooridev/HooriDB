@@ -347,7 +347,7 @@ class SshTlsServerTest {
   }
 
   @Test
-  void sshHostKeyAndAuthFailuresAreClassifiedAndSecretsWithheld() {
+  void verifiesUnknownAndChangedSshHostKeysUnlessExplicitlyDisabled() {
     var driver = TestServer.driver(Provider.POSTGRESQL);
     var base = tunneledProfile(Provider.POSTGRESQL, DB_USER, "pg-internal").withTls(Tls.ENCRYPTED);
 
@@ -380,6 +380,12 @@ class SshTlsServerTest {
         assertDoesNotThrow(() ->
                 Connector.test(unverified, Credentials.of(DB_PASS.toCharArray()), driver, TIMEOUT))
             .product());
+  }
+
+  @Test
+  void sshLoginAndNetworkFailuresAreClassifiedAndSecretsWithheld() {
+    var driver = TestServer.driver(Provider.POSTGRESQL);
+    var base = tunneledProfile(Provider.POSTGRESQL, DB_USER, "pg-internal").withTls(Tls.ENCRYPTED);
 
     // Wrong SSH password -> SSH_AUTH_REFUSED and password never leaked
     var wrongPw = "Wrong-Ssh-Pw-123!".toCharArray();
