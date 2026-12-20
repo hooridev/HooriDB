@@ -433,7 +433,14 @@ class TableTabTest {
       }
     }));
     tab.find.next();
-    assertTrue(slowed.get());
+    // Next can use up its first frame's time budget before reaching the slow cell.
+    eventually(() -> {
+      if (!slowed.get()) {
+        app.advance(0.1);
+        app.frame();
+      }
+      return slowed.get();
+    });
     assertEquals(170, tab.selection.row(), "Next goes on later");
     held.countDown();
     c.run(app, "await\nframe\n" + "advance 0.1\nframe\n".repeat(10));
