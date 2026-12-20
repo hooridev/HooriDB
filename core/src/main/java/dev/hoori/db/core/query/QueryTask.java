@@ -1,7 +1,7 @@
 package dev.hoori.db.core.query;
 
+import dev.hoori.db.core.connect.Connector;
 import java.sql.Connection;
-import java.sql.SQLException;
 import java.time.Duration;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -39,6 +39,7 @@ record QueryTask<T>(Future<T> result, Thread worker) {
     boolean interrupted = Thread.interrupted();
     try {
       join(abort(connection), deadline);
+      Connector.release(connection); // the abort itself may be stuck in the driver
       for (var cancellation : cancellations) {
         interrupted |= Thread.interrupted();
         join(cancellation.worker, deadline);
@@ -51,13 +52,7 @@ record QueryTask<T>(Future<T> result, Thread worker) {
   }
 
   private static Thread abort(Connection connection) {
-    return Thread.ofVirtual().name("query abort").start(() -> {
-      try {
-        connection.abort(Runnable::run);
-      } catch (SQLException | RuntimeException _) {
-        // The socket may already be closed.
-      }
-    });
+    return Thread.ofVirtual().name("query abort").start(() -> Connector.abort(connection));
   }
 
   private static void join(Thread thread, long deadline) {

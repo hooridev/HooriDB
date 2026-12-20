@@ -35,6 +35,16 @@ public final class ConnectionException extends Exception {
     TLS_UNAVAILABLE,
     /** The server's certificate is not trusted, or not for the host, under the verified level. */
     CERTIFICATE_REJECTED,
+    /** A local TLS CA certificate, client certificate, private key, or passphrase is invalid. */
+    TLS_CONFIG_INVALID,
+    /** Nothing answered at the SSH server's host and port. */
+    SSH_UNREACHABLE,
+    /** The SSH server refused the user, password, private key, or passphrase. */
+    SSH_AUTH_REFUSED,
+    /** The SSH server's host key is not in known_hosts or has changed. */
+    SSH_HOST_KEY_REJECTED,
+    /** The SSH session opened, but port forwarding to the database host and port failed. */
+    SSH_TUNNEL_FAILED,
     /** The driver reached another provider's server, whose SQL differs; the detail names it. */
     OTHER_SERVER,
     /** The thread was interrupted. */

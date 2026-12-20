@@ -10,8 +10,8 @@ public enum Tls {
    */
   ENCRYPTED,
   /**
-   * Encrypted, with the server's certificate chain checked against the JVM's trust store and its
-   * host name against the certificate.
+   * Encrypted, with the server's certificate chain checked against the configured CA or the JVM's
+   * trust store and its host name against the certificate.
    */
   VERIFIED
 }

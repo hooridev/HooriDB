@@ -75,6 +75,18 @@ public final class WorkspaceStore {
   private static final String MODE = "mode";
   private static final String MODES = "modes";
   private static final String EXPECTED_MODE = "\"all\", \"keys\" or \"collapsed\"";
+  private static final String TLS_CONFIG = "tlsConfig";
+  private static final String CA_CERT = "caCert";
+  private static final String CLIENT_CERT = "clientCert";
+  private static final String CLIENT_KEY = "clientKey";
+  private static final String SSH = "ssh";
+  private static final String ENABLED = "enabled";
+  private static final String KEY_FILE = "keyFile";
+  private static final String HOST_KEY = "hostKey";
+  private static final String KNOWN_HOSTS = "knownHostsFile";
+  private static final String PASSWORD = "password";
+  private static final String VERIFY = "verify";
+  private static final String UNVERIFIED = "unverified";
 
   private final JsonFile json;
   private final JsonFile connectionsJson;
@@ -222,7 +234,62 @@ public final class WorkspaceStore {
         optionalBool(in, node, where, "srv"),
         optionalText(in, node, where, "authDatabase"),
         agentAccess(in, node, where),
-        optionalBool(in, node, where, AGENTS_AUTO_APPROVE));
+        optionalBool(in, node, where, AGENTS_AUTO_APPROVE),
+        readTlsConfig(in, node, where),
+        readSsh(in, node, where));
+  }
+
+  private static TlsConfig readTlsConfig(JsonFile in, JsonNode node, String where)
+      throws UnreadableException {
+    if (node.get(TLS_CONFIG) == null) {
+      return TlsConfig.NONE;
+    }
+    var object = in.object(node, where, TLS_CONFIG);
+    var tlsWhere = where + "'s tlsConfig";
+    return new TlsConfig(
+        optionalText(in, object, tlsWhere, CA_CERT),
+        optionalText(in, object, tlsWhere, CLIENT_CERT),
+        optionalText(in, object, tlsWhere, CLIENT_KEY));
+  }
+
+  private static SshConfig readSsh(JsonFile in, JsonNode node, String where)
+      throws UnreadableException {
+    if (node.get(SSH) == null) {
+      return SshConfig.OFF;
+    }
+    var object = in.object(node, where, SSH);
+    var sshWhere = where + "'s ssh";
+    int port =
+        object.get("port") != null ? in.integer(object, sshWhere, "port") : SshConfig.DEFAULT_PORT;
+    var auth = object.get("auth") == null
+        ? SshConfig.Auth.KEY
+        : choice(
+            in,
+            object,
+            sshWhere,
+            "auth",
+            SshConfig.Auth.values(),
+            WorkspaceStore::stored,
+            "\"key\" or \"password\"");
+    var hostKey = object.get(HOST_KEY) == null
+        ? SshConfig.HostKey.VERIFY
+        : choice(
+            in,
+            object,
+            sshWhere,
+            HOST_KEY,
+            SshConfig.HostKey.values(),
+            WorkspaceStore::stored,
+            "\"verify\" or \"unverified\"");
+    return new SshConfig(
+        optionalBool(in, object, sshWhere, ENABLED),
+        optionalText(in, object, sshWhere, "host"),
+        port,
+        optionalText(in, object, sshWhere, "user"),
+        auth,
+        optionalText(in, object, sshWhere, KEY_FILE),
+        hostKey,
+        optionalText(in, object, sshWhere, KNOWN_HOSTS));
   }
 
   private static Workspace.Diagram readDiagram(JsonFile in, JsonNode node, String where, UUID id)
@@ -425,6 +492,41 @@ public final class WorkspaceStore {
     if (profile.agentAutoApprove()) {
       object.put(AGENTS_AUTO_APPROVE, true);
     }
+    if (!profile.tlsConfig().isEmpty()) {
+      writeTlsConfig(object.putObject(TLS_CONFIG), profile.tlsConfig());
+    }
+    if (!profile.ssh().equals(SshConfig.OFF)) {
+      writeSsh(object.putObject(SSH), profile.ssh());
+    }
+  }
+
+  private static void writeTlsConfig(ObjectNode node, TlsConfig tls) {
+    if (tls.hasCaCert()) {
+      node.put(CA_CERT, tls.caCert());
+    }
+    if (tls.hasClientCert()) {
+      node.put(CLIENT_CERT, tls.clientCert());
+    }
+    if (tls.hasClientKey()) {
+      node.put(CLIENT_KEY, tls.clientKey());
+    }
+  }
+
+  private static void writeSsh(ObjectNode node, SshConfig ssh) {
+    node.put(ENABLED, ssh.enabled())
+        .put("host", ssh.host())
+        .put("port", ssh.port())
+        .put("user", ssh.user())
+        .put("auth", stored(ssh.auth()));
+    if (!ssh.keyFile().isEmpty()) {
+      node.put(KEY_FILE, ssh.keyFile());
+    }
+    if (ssh.hostKey() != SshConfig.HostKey.VERIFY) {
+      node.put(HOST_KEY, stored(ssh.hostKey()));
+    }
+    if (!ssh.knownHostsFile().isEmpty()) {
+      node.put(KNOWN_HOSTS, ssh.knownHostsFile());
+    }
   }
 
   private static Workspace.Language language(JsonFile in, JsonNode query, String where)
@@ -553,6 +655,20 @@ public final class WorkspaceStore {
       case OFF -> "off";
       case ENCRYPTED -> "encrypted";
       case VERIFIED -> "verified";
+    };
+  }
+
+  private static String stored(SshConfig.Auth auth) {
+    return switch (auth) {
+      case KEY -> "key";
+      case PASSWORD -> PASSWORD;
+    };
+  }
+
+  private static String stored(SshConfig.HostKey hostKey) {
+    return switch (hostKey) {
+      case VERIFY -> VERIFY;
+      case UNVERIFIED -> UNVERIFIED;
     };
   }
 

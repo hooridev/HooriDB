@@ -12,14 +12,18 @@ import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connect.ConnectionException;
+import dev.hoori.db.core.connect.Credentials;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.connection.Tls;
 import dev.hoori.db.core.driver.LoadedDriver;
+import dev.hoori.db.core.secret.SecretKeys;
 import dev.hoori.db.core.secret.SecretStore;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
  * Tries the connection of the dialog: gets the driver it needs, which the user agrees to download,
@@ -64,7 +68,13 @@ final class Probe {
     DATABASE,
     USER,
     PASSWORD,
-    TLS
+    TLS,
+    TLS_CONFIG,
+    SSH_HOST,
+    SSH_PORT,
+    SSH_USER,
+    SSH_AUTH,
+    SSH_HOST_KEY
   }
 
   // The same words as core's, which withholds such a message from a real driver already.
@@ -121,8 +131,8 @@ final class Probe {
   }
 
   /**
-   * Tests the profile as the form holds it, with the password typed, or else the one kept for
-   * this session or saved in the keyring.
+   * Tests the profile as the form holds it, with typed secrets, or else those kept for this
+   * session or saved in the keyring.
    */
   private void connect(State s, LoadedDriver driver) {
     var d = dialog;
@@ -132,34 +142,44 @@ final class Probe {
     }
     var profile = d.editing.value();
     var id = profile.id();
-    if (!profile.provider().fileBased()
-        && d.password.isEmpty()
-        && !d.isNew
-        && !s.remembers(id)
-        && s.keyring == null) {
+    if (waitsForKeyring(s, profile, id)) {
       step = new ForKeyring(driver);
       return;
     }
-    char[] typed =
-        d.password.isEmpty() && !profile.provider().fileBased() ? null : d.password.toCharArray();
-    char[] kept = typed == null && !d.isNew ? s.rememberedCopy(id) : null;
-    var secrets = typed == null && kept == null && !d.isNew && d.mayHold() ? s.secrets() : null;
+    var db = new Secret(
+        !profile.provider().fileBased(),
+        d.password,
+        () -> s.rememberedCopy(id),
+        !d.isNew && d.mayHold() ? s.secrets() : null,
+        SecretKeys.databasePassword(id));
+    var ssh = new Secret(
+        profile.ssh().enabled(),
+        d.sshSecret,
+        () -> d.sameSshLogin() ? s.rememberedSshSecretCopy(id) : null,
+        d.sameSshLogin() ? s.secrets() : null,
+        SecretKeys.sshSecret(profile));
+    var tls = new Secret(
+        usesTlsPassphrase(profile),
+        d.tlsPassphrase,
+        () -> s.rememberedTlsPassphraseCopy(id),
+        !d.isNew ? s.secrets() : null,
+        SecretKeys.tlsPassphrase(id));
     var tester = s.tester;
     var timeout = s.settings.connectTimeout();
-    var tried = new Tried(profile, d.passwordEdits);
+    var tried = new Tried(profile, d.secretEdits());
     step = new Testing(profile.host());
     work = s.app.background(
         "test a connection",
         () -> {
-          char[] password = password(typed, kept, secrets, id);
-          try {
-            var result = tester.test(profile, password, driver, timeout);
-            if (result instanceof Tester.Refused r && contains(r.detail(), password)) {
+          try (db;
+              ssh;
+              tls) {
+            var creds = new Credentials(db.read(), ssh.read(), tls.read());
+            var result = tester.test(profile, creds, driver, timeout);
+            if (result instanceof Tester.Refused r && creds.appearsIn(r.detail())) {
               result = new Tester.Refused(r.failure(), HIDDEN);
             }
-            return new Done(tried, result, password.length > 0, timeout);
-          } finally {
-            Arrays.fill(password, '\0');
+            return new Done(tried, result, creds.password().length > 0, timeout);
           }
         },
         this::tested,
@@ -169,20 +189,55 @@ final class Probe {
         });
   }
 
-  /**
-   * The password to test with: the one typed, or else the one kept for this session, or else the
-   * keyring's where it is asked; empty for none.
-   */
-  private static char[] password(char[] typed, char[] kept, SecretStore secrets, UUID id)
-      throws IOException {
-    if (typed != null) {
-      return typed;
+  private boolean waitsForKeyring(State s, ConnectionProfile profile, UUID id) {
+    if (dialog.isNew || s.keyring != null) {
+      return false;
     }
-    if (kept != null) {
-      return kept;
+    boolean needDb =
+        !profile.provider().fileBased() && dialog.password.isEmpty() && !s.remembers(id);
+    boolean needSsh = profile.ssh().enabled()
+        && dialog.sameSshLogin()
+        && dialog.sshSecret.isEmpty()
+        && !s.remembersSshSecret(id);
+    boolean needTls = usesTlsPassphrase(profile)
+        && dialog.tlsPassphrase.isEmpty()
+        && !s.remembersTlsPassphrase(id);
+    return needDb || needSsh || needTls;
+  }
+
+  private static boolean usesTlsPassphrase(ConnectionProfile profile) {
+    return profile.tls() != Tls.OFF && profile.tlsConfig().hasClientCert();
+  }
+
+  // Capture UI state here, read the keyring on the worker. A partial lookup must also be wiped.
+  private static final class Secret implements AutoCloseable {
+    private final SecretStore store;
+    private final UUID key;
+    private char[] value;
+
+    Secret(boolean active, String typed, Supplier<char[]> kept, SecretStore store, UUID key) {
+      this.store = store;
+      this.key = key;
+      if (!active) {
+        value = new char[0];
+      } else {
+        value = typed.isEmpty() ? kept.get() : typed.toCharArray();
+      }
     }
-    char[] saved = secrets == null ? null : secrets.read(id).orElse(null);
-    return saved == null ? new char[0] : saved;
+
+    char[] read() throws IOException {
+      if (value == null) {
+        value = store == null ? new char[0] : store.read(key).orElseGet(() -> new char[0]);
+      }
+      return value;
+    }
+
+    @Override
+    public void close() {
+      if (value != null) {
+        Arrays.fill(value, '\0');
+      }
+    }
   }
 
   /** The test's outcome, which shows; a cancel shows nothing, and an unfit form its fields. */
@@ -194,11 +249,23 @@ final class Probe {
         case CANCELLED -> step = null;
         case UNFIT -> dialog.triedToSave = true; // the fields say why, as for Save
         default -> {
-          if (at(r.failure(), done.profile()) == At.TLS && holds(done.tried())) {
-            dialog.showSecurity();
+          if (holds(done.tried())) {
+            revealFailurePage(at(r.failure(), done.profile()));
           }
         }
       }
+    }
+  }
+
+  private void revealFailurePage(At target) {
+    if (target == At.TLS || target == At.TLS_CONFIG) {
+      dialog.showSecurity();
+    } else if (target == At.SSH_HOST
+        || target == At.SSH_PORT
+        || target == At.SSH_USER
+        || target == At.SSH_AUTH
+        || target == At.SSH_HOST_KEY) {
+      dialog.showSsh();
     }
   }
 
@@ -234,7 +301,7 @@ final class Probe {
   /** Whether the form is valid and holds what was tested, its name aside. */
   private boolean holds(Tried tried) {
     return dialog.formValid()
-        && tried.edits() == dialog.passwordEdits
+        && tried.edits() == dialog.secretEdits()
         && tried
             .profile()
             .equals(dialog.editing.value().withName(tried.profile().name()));
@@ -258,7 +325,10 @@ final class Probe {
         && done.result() instanceof Tester.Refused r
         && switch (r.failure()) {
           case LOGIN_REFUSED -> at == At.USER;
-          case UNREACHABLE, TIMED_OUT -> at == At.HOST && !done.profile().srv();
+          case UNREACHABLE, TIMED_OUT, SSH_TUNNEL_FAILED ->
+            at == At.HOST && !done.profile().srv();
+          case SSH_UNREACHABLE -> at == At.SSH_HOST;
+          case SSH_AUTH_REFUSED -> at == At.SSH_USER;
           default -> false;
         };
   }
@@ -271,9 +341,13 @@ final class Probe {
             ? At.HOST
             : At.DATABASE;
       // With SRV there is no port to show it under.
-      case UNREACHABLE, TIMED_OUT ->
+      case UNREACHABLE, TIMED_OUT, SSH_TUNNEL_FAILED ->
         profile.srv() || profile.provider().usesDatabaseUrl() ? At.HOST : At.PORT;
       case TLS_UNAVAILABLE, CERTIFICATE_REJECTED -> At.TLS;
+      case TLS_CONFIG_INVALID -> At.TLS_CONFIG;
+      case SSH_UNREACHABLE -> At.SSH_PORT;
+      case SSH_AUTH_REFUSED -> At.SSH_AUTH;
+      case SSH_HOST_KEY_REJECTED -> At.SSH_HOST_KEY;
       case UNFIT, OTHER_SERVER, CANCELLED, OTHER -> null;
     };
   }
@@ -340,24 +414,6 @@ final class Probe {
 
   /** Whether the text contains the password, compared without making a string of it. */
   static boolean contains(String text, char[] password) {
-    if (password.length == 0) {
-      return false;
-    }
-    for (int i = 0; i + password.length <= text.length(); i++) {
-      if (at(text, i, password)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /** Whether the password stands in the text at the index. */
-  private static boolean at(String text, int at, char[] password) {
-    for (int j = 0; j < password.length; j++) {
-      if (text.charAt(at + j) != password[j]) {
-        return false;
-      }
-    }
-    return true;
+    return Credentials.contains(text, password);
   }
 }

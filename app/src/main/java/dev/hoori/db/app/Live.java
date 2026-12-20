@@ -6,6 +6,7 @@ import dev.hoori.db.core.catalog.ForeignKey;
 import dev.hoori.db.core.catalog.Index;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
+import dev.hoori.db.core.connect.Credentials;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.document.DocumentSession.SampledPath;
@@ -34,6 +35,8 @@ final class Live {
   TabGroups.Frame<Tab> window;
   // While connected, for the connections to further databases; wiped when it ends.
   char[] password;
+  char[] sshSecret;
+  char[] tlsPassphrase;
   Lane lane; // the first connection
   final Map<String, Lane> lanes = new HashMap<>(); // further connections, by database
   // The connections of the consoles' estimates, by database on PostgreSQL, else one under "".
@@ -62,8 +65,15 @@ final class Live {
   // Lazy background reads of MongoDB nested field paths, triggered only by shell completions.
   final Map<Table, CatalogTree.Scan> pathScans = new HashMap<>();
   // The password dialog; the kit's field holds a String, which goes with the dialog.
+  boolean askDbPassword;
+  boolean askSshSecret;
+  boolean askTlsPassphrase;
   String typed = "";
   boolean revealed;
+  String typedSsh = "";
+  boolean sshRevealed;
+  String typedTls = "";
+  boolean tlsRevealed;
   boolean keep;
 
   Live(ConnectionProfile profile) {
@@ -72,6 +82,38 @@ final class Live {
 
   UUID id() {
     return profile.id();
+  }
+
+  /** Live credentials for opening additional lanes on this connection. */
+  Credentials credentials() {
+    return new Credentials(
+        password == null ? new char[0] : password,
+        sshSecret == null ? new char[0] : sshSecret,
+        tlsPassphrase == null ? new char[0] : tlsPassphrase);
+  }
+
+  /** Whether any secret held for this live connection appears in {@code text}. */
+  boolean containsSecret(String text) {
+    return credentials().appearsIn(text);
+  }
+
+  /** Wipes all live secret arrays and clears dialog inputs. */
+  void wipeSecrets() {
+    if (password != null) {
+      Arrays.fill(password, '\0');
+      password = null;
+    }
+    if (sshSecret != null) {
+      Arrays.fill(sshSecret, '\0');
+      sshSecret = null;
+    }
+    if (tlsPassphrase != null) {
+      Arrays.fill(tlsPassphrase, '\0');
+      tlsPassphrase = null;
+    }
+    typed = "";
+    typedSsh = "";
+    typedTls = "";
   }
 
   /**
@@ -171,12 +213,22 @@ final class Live {
   record WithoutDrivers() implements Phase {}
 
   /**
-   * A password on its way from the keyring's thread to the app's. Whoever comes last of the two
-   * wipes it, should the app's side be cancelled before it takes it.
+   * Secrets on their way from the keyring's thread to the app's. Whoever comes last of the two
+   * wipes them, should the app's side be cancelled before it takes them.
    */
   static final class Handover {
+    record Taken(char[] password, char[] sshSecret, char[] tlsPassphrase) {}
+
     private char[] password;
+    private char[] sshSecret;
+    private char[] tlsPassphrase;
     private boolean closed;
+
+    Handover(char[] password, char[] sshSecret, char[] tlsPassphrase) {
+      this.password = password;
+      this.sshSecret = sshSecret;
+      this.tlsPassphrase = tlsPassphrase;
+    }
 
     synchronized void put(char[] given) {
       if (closed) {
@@ -186,18 +238,42 @@ final class Live {
       }
     }
 
-    /** The password, which the caller owns now; null if there was none. */
-    synchronized char[] take() {
+    synchronized void putSshSecret(char[] given) {
+      if (closed) {
+        Arrays.fill(given, '\0');
+      } else {
+        sshSecret = given;
+      }
+    }
+
+    synchronized void putTlsPassphrase(char[] given) {
+      if (closed) {
+        Arrays.fill(given, '\0');
+      } else {
+        tlsPassphrase = given;
+      }
+    }
+
+    /** The secrets, which the caller owns now; each field is null if none was stored. */
+    synchronized Taken takeAll() {
       closed = true;
-      var given = password;
+      var taken = new Taken(password, sshSecret, tlsPassphrase);
       password = null;
-      return given;
+      sshSecret = null;
+      tlsPassphrase = null;
+      return taken;
     }
 
     synchronized void drop() {
-      var given = take();
-      if (given != null) {
-        Arrays.fill(given, '\0');
+      var taken = takeAll();
+      wipe(taken.password());
+      wipe(taken.sshSecret());
+      wipe(taken.tlsPassphrase());
+    }
+
+    private static void wipe(char[] value) {
+      if (value != null) {
+        Arrays.fill(value, '\0');
       }
     }
   }

@@ -44,7 +44,9 @@ public record ConnectionProfile(
     boolean srv,
     String authDatabase,
     AgentAccess agentAccess,
-    boolean agentAutoApprove)
+    boolean agentAutoApprove,
+    TlsConfig tlsConfig,
+    SshConfig ssh)
     implements Workspace.Entry {
 
   private static final Pattern LABEL = Pattern.compile("\\w([\\w-]{0,61}\\w)?");
@@ -61,6 +63,8 @@ public record ConnectionProfile(
     Objects.requireNonNull(tls, "tls");
     Objects.requireNonNull(authDatabase, "authDatabase");
     Objects.requireNonNull(agentAccess, "agentAccess");
+    Objects.requireNonNull(tlsConfig, "tlsConfig");
+    Objects.requireNonNull(ssh, "ssh");
     if (provider.fileBased() || provider.usesDatabaseUrl()) {
       // The address stays the same when a console selects the catalog reported by JDBC.
       if (provider.fileBased()) {
@@ -72,6 +76,8 @@ public record ConnectionProfile(
       srv = false;
       authDatabase = "";
       agentAccess = AgentAccess.OFF;
+      tlsConfig = TlsConfig.NONE;
+      ssh = SshConfig.OFF;
     }
     if (readOnly && agentAccess == AgentAccess.READ_WRITE) {
       agentAccess = AgentAccess.READ_ONLY;
@@ -82,6 +88,43 @@ public record ConnectionProfile(
     if (driverVersion != null && !Maven.isVersion(driverVersion)) {
       throw new IllegalArgumentException("Not a driver version");
     }
+  }
+
+  /** A profile without custom TLS certificates or an SSH tunnel. */
+  public ConnectionProfile(
+      UUID id,
+      String name,
+      Provider provider,
+      String host,
+      int port,
+      String database,
+      String user,
+      Tls tls,
+      Color color,
+      String driverVersion,
+      boolean readOnly,
+      boolean srv,
+      String authDatabase,
+      AgentAccess agentAccess,
+      boolean agentAutoApprove) {
+    this(
+        id,
+        name,
+        provider,
+        host,
+        port,
+        database,
+        user,
+        tls,
+        color,
+        driverVersion,
+        readOnly,
+        srv,
+        authDatabase,
+        agentAccess,
+        agentAutoApprove,
+        TlsConfig.NONE,
+        SshConfig.OFF);
   }
 
   /** A profile whose agents' queries are asked for, as one from before they could be approved. */
@@ -115,7 +158,9 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        false);
+        false,
+        TlsConfig.NONE,
+        SshConfig.OFF);
   }
 
   /** A field of a profile that can keep it from connecting. */
@@ -124,7 +169,15 @@ public record ConnectionProfile(
     PORT,
     DATABASE,
     USER,
-    AUTH_DATABASE
+    AUTH_DATABASE,
+    TLS_CA_CERT,
+    TLS_CLIENT_CERT,
+    TLS_CLIENT_KEY,
+    SSH_HOST,
+    SSH_PORT,
+    SSH_USER,
+    SSH_KEY_FILE,
+    SSH_KNOWN_HOSTS
   }
 
   /** What keeps a profile from connecting. */
@@ -145,7 +198,20 @@ public record ConnectionProfile(
     DATABASE_NAME_INVALID(Field.DATABASE),
     USER_HAS_NUL(Field.USER),
     /** Not a name of a database that the provider's servers take, as for the database. */
-    AUTH_DATABASE_NAME_INVALID(Field.AUTH_DATABASE);
+    AUTH_DATABASE_NAME_INVALID(Field.AUTH_DATABASE),
+    TLS_CA_CERT_INVALID(Field.TLS_CA_CERT),
+    TLS_CLIENT_CERT_INVALID(Field.TLS_CLIENT_CERT),
+    TLS_CLIENT_CERT_MISSING(Field.TLS_CLIENT_CERT),
+    TLS_CLIENT_KEY_INVALID(Field.TLS_CLIENT_KEY),
+    SSH_WITH_SRV(Field.SSH_HOST),
+    SSH_HOST_MISSING(Field.SSH_HOST),
+    SSH_HOST_INVALID(Field.SSH_HOST),
+    SSH_PORT_OUT_OF_RANGE(Field.SSH_PORT),
+    SSH_USER_MISSING(Field.SSH_USER),
+    SSH_USER_HAS_NUL(Field.SSH_USER),
+    SSH_KEY_FILE_MISSING(Field.SSH_KEY_FILE),
+    SSH_KEY_FILE_INVALID(Field.SSH_KEY_FILE),
+    SSH_KNOWN_HOSTS_INVALID(Field.SSH_KNOWN_HOSTS);
 
     private final Field field;
 
@@ -263,7 +329,69 @@ public record ConnectionProfile(
     if (provider.keepsDocuments() && !provider.documents().isDatabaseName(authDatabase)) {
       problems.add(Problem.AUTH_DATABASE_NAME_INVALID);
     }
+    if (!provider.usesDatabaseUrl()) {
+      checkTls(problems);
+      checkSsh(problems);
+    }
     return problems;
+  }
+
+  private void checkTls(Set<Problem> problems) {
+    if (tls == Tls.OFF) {
+      return;
+    }
+    if (tls == Tls.VERIFIED && tlsConfig.hasCaCert() && !validPath(tlsConfig.caCert())) {
+      problems.add(Problem.TLS_CA_CERT_INVALID);
+    }
+    if (tlsConfig.hasClientCert() && !validPath(tlsConfig.clientCert())) {
+      problems.add(Problem.TLS_CLIENT_CERT_INVALID);
+    }
+    if (tlsConfig.hasClientKey()) {
+      if (!validPath(tlsConfig.clientKey())) {
+        problems.add(Problem.TLS_CLIENT_KEY_INVALID);
+      }
+      if (!tlsConfig.hasClientCert()) {
+        problems.add(Problem.TLS_CLIENT_CERT_MISSING);
+      }
+    }
+  }
+
+  private void checkSsh(Set<Problem> problems) {
+    if (!ssh.enabled()) {
+      return;
+    }
+    if (srv) {
+      problems.add(Problem.SSH_WITH_SRV);
+    }
+    if (ssh.host().isEmpty()) {
+      problems.add(Problem.SSH_HOST_MISSING);
+    } else if (!isHost(ssh.host())) {
+      problems.add(Problem.SSH_HOST_INVALID);
+    }
+    if (ssh.port() < 1 || ssh.port() > 65535) {
+      problems.add(Problem.SSH_PORT_OUT_OF_RANGE);
+    }
+    if (ssh.user().isEmpty()) {
+      problems.add(Problem.SSH_USER_MISSING);
+    } else if (ssh.user().indexOf('\0') >= 0) {
+      problems.add(Problem.SSH_USER_HAS_NUL);
+    }
+    checkSshFiles(problems);
+  }
+
+  private void checkSshFiles(Set<Problem> problems) {
+    if (ssh.auth() == SshConfig.Auth.KEY) {
+      if (ssh.keyFile().isEmpty()) {
+        problems.add(Problem.SSH_KEY_FILE_MISSING);
+      } else if (!validPath(ssh.keyFile())) {
+        problems.add(Problem.SSH_KEY_FILE_INVALID);
+      }
+    }
+    if (ssh.hostKey() == SshConfig.HostKey.VERIFY
+        && !ssh.knownHostsFile().isEmpty()
+        && !validPath(ssh.knownHostsFile())) {
+      problems.add(Problem.SSH_KNOWN_HOSTS_INVALID);
+    }
   }
 
   private void checkAddress(Set<Problem> problems) {
@@ -354,7 +482,9 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        agentAutoApprove);
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
   }
 
   public ConnectionProfile withProvider(Provider provider) {
@@ -373,7 +503,9 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        agentAutoApprove);
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
   }
 
   public ConnectionProfile withHost(String host) {
@@ -392,7 +524,9 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        agentAutoApprove);
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
   }
 
   public ConnectionProfile withPort(int port) {
@@ -411,7 +545,9 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        agentAutoApprove);
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
   }
 
   public ConnectionProfile withDatabase(String database) {
@@ -430,7 +566,9 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        agentAutoApprove);
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
   }
 
   public ConnectionProfile withUser(String user) {
@@ -449,7 +587,9 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        agentAutoApprove);
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
   }
 
   public ConnectionProfile withTls(Tls tls) {
@@ -468,7 +608,9 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        agentAutoApprove);
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
   }
 
   public ConnectionProfile withColor(Color color) {
@@ -487,7 +629,9 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        agentAutoApprove);
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
   }
 
   public ConnectionProfile withDriverVersion(String driverVersion) {
@@ -506,7 +650,9 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        agentAutoApprove);
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
   }
 
   public ConnectionProfile withReadOnly(boolean readOnly) {
@@ -525,7 +671,9 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        agentAutoApprove);
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
   }
 
   public ConnectionProfile withSrv(boolean srv) {
@@ -544,7 +692,9 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        agentAutoApprove);
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
   }
 
   public ConnectionProfile withAuthDatabase(String authDatabase) {
@@ -563,7 +713,9 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        agentAutoApprove);
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
   }
 
   public ConnectionProfile withAgentAccess(AgentAccess agentAccess) {
@@ -582,7 +734,9 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        agentAutoApprove);
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
   }
 
   public ConnectionProfile withAgentAutoApprove(boolean agentAutoApprove) {
@@ -601,6 +755,50 @@ public record ConnectionProfile(
         srv,
         authDatabase,
         agentAccess,
-        agentAutoApprove);
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
+  }
+
+  public ConnectionProfile withTlsConfig(TlsConfig tlsConfig) {
+    return new ConnectionProfile(
+        id,
+        name,
+        provider,
+        host,
+        port,
+        database,
+        user,
+        tls,
+        color,
+        driverVersion,
+        readOnly,
+        srv,
+        authDatabase,
+        agentAccess,
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
+  }
+
+  public ConnectionProfile withSsh(SshConfig ssh) {
+    return new ConnectionProfile(
+        id,
+        name,
+        provider,
+        host,
+        port,
+        database,
+        user,
+        tls,
+        color,
+        driverVersion,
+        readOnly,
+        srv,
+        authDatabase,
+        agentAccess,
+        agentAutoApprove,
+        tlsConfig,
+        ssh);
   }
 }

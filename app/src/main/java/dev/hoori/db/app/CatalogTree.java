@@ -26,12 +26,16 @@ import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
+import dev.hoori.db.core.connection.SshConfig;
+import dev.hoori.db.core.connection.Tls;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.definition.TableChange;
 import dev.hoori.db.core.document.DocumentSession.SampledPath;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.driver.LoadedDriver;
 import dev.hoori.db.core.query.QueryException;
+import dev.hoori.db.core.secret.SecretKeys;
+import dev.hoori.db.core.secret.SecretStore;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -319,60 +323,127 @@ final class CatalogTree {
   }
 
   /**
-   * The password kept for this session, else the one in the keyring, else the user's; only the
-   * user's where the user asked to type it.
+   * The secrets kept for this session, else those in the keyring, else the user's; only the
+   * user's where the user asked to type them.
    */
   private void password(State s, Live live, LoadedDriver driver) {
     live.driver = driver;
-    if (live.profile.provider().fileBased()) {
-      connect(s, live, new char[0]);
+    var p = live.profile;
+    if (p.provider().fileBased()) {
+      connect(s, live, new char[0], new char[0], new char[0]);
       return;
     }
     if (live.typing) {
-      live.phase = new Live.ForPassword(false);
+      promptSecrets(live, true, p.ssh().enabled(), usesTlsPassphrase(p), false);
       return;
     }
     var id = live.id();
-    char[] kept = s.rememberedCopy(id);
-    if (kept != null) {
-      connect(s, live, kept);
+    char[] keptDb = live.askDbPassword ? new char[0] : s.rememberedCopy(id);
+    char[] keptSsh =
+        p.ssh().enabled() && !live.askSshSecret ? s.rememberedSshSecretCopy(id) : new char[0];
+    char[] keptTls = usesTlsPassphrase(p) && !live.askTlsPassphrase
+        ? s.rememberedTlsPassphraseCopy(id)
+        : new char[0];
+    if (keptDb != null && keptSsh != null && keptTls != null) {
+      resolveSecrets(s, live, keptDb, keptSsh, keptTls);
       return;
     }
     if (s.keyring == null) {
+      wipeArrays(keptDb, keptSsh, keptTls);
       live.phase = new Live.ForKeyring();
       patience(s, live);
       return;
     }
     var secrets = s.secrets();
     if (secrets == null) {
-      live.phase = new Live.ForPassword(false);
+      resolveSecrets(s, live, keptDb, keptSsh, keptTls);
       return;
     }
+    readMissingFromKeyring(s, live, secrets, keptDb, keptSsh, keptTls);
+  }
+
+  private void readMissingFromKeyring(
+      State s, Live live, SecretStore secrets, char[] keptDb, char[] keptSsh, char[] keptTls) {
+    var id = live.id();
     live.phase = new Live.ReadingPassword();
     patience(s, live);
-    var handover = new Live.Handover();
+    var handover = new Live.Handover(keptDb, keptSsh, keptTls);
     live.handover = handover;
     live.work = s.app.background(
         "read a password",
         () -> {
-          secrets.read(id).ifPresent(handover::put);
+          if (keptDb == null) {
+            secrets.read(SecretKeys.databasePassword(id)).ifPresent(handover::put);
+          }
+          if (keptSsh == null) {
+            secrets.read(SecretKeys.sshSecret(live.profile)).ifPresent(handover::putSshSecret);
+          }
+          if (keptTls == null) {
+            secrets.read(SecretKeys.tlsPassphrase(id)).ifPresent(handover::putTlsPassphrase);
+          }
           return handover;
         },
         given -> {
           live.work = null;
           live.handover = null;
-          char[] password = given.take();
-          if (password == null) {
-            live.phase = new Live.ForPassword(false);
-          } else {
-            connect(s, live, password);
-          }
+          var taken = given.takeAll();
+          resolveSecrets(s, live, taken.password(), taken.sshSecret(), taken.tlsPassphrase());
         },
-        error -> {
+        _ -> {
           live.work = null;
           live.handover = null;
-          live.phase = new Live.ForPassword(false); // the user can still type it
+          handover.drop();
+          promptSecrets(
+              live, true, live.profile.ssh().enabled(), usesTlsPassphrase(live.profile), false);
         });
+  }
+
+  private void resolveSecrets(State s, Live live, char[] db, char[] ssh, char[] tls) {
+    var p = live.profile;
+    boolean missingDb = live.askDbPassword || db == null;
+    boolean missingSsh = live.askSshSecret
+        || p.ssh().enabled() && p.ssh().auth() == SshConfig.Auth.PASSWORD && ssh == null;
+    if (!missingDb && !missingSsh && !live.askTlsPassphrase) {
+      connect(s, live, db, orEmpty(ssh), orEmpty(tls));
+      return;
+    }
+    // Keep already-resolved secrets on live until the user submits the missing prompt(s).
+    live.wipeSecrets();
+    live.password = db;
+    live.sshSecret = ssh;
+    live.tlsPassphrase = tls;
+    promptSecrets(live, missingDb, missingSsh, live.askTlsPassphrase, false);
+  }
+
+  private static void promptSecrets(
+      Live live, boolean askDb, boolean askSsh, boolean askTls, boolean silent) {
+    live.askDbPassword = askDb;
+    live.askSshSecret = askSsh;
+    live.askTlsPassphrase = askTls;
+    live.typed = "";
+    live.typedSsh = "";
+    live.typedTls = "";
+    live.revealed = false;
+    live.sshRevealed = false;
+    live.tlsRevealed = false;
+    live.keep = false;
+    live.phase = new Live.ForPassword(silent);
+  }
+
+  private static boolean usesTlsPassphrase(ConnectionProfile profile) {
+    return profile.tls() != Tls.OFF && profile.tlsConfig().hasClientCert();
+  }
+
+  private static char[] orEmpty(char[] value) {
+    return value == null ? new char[0] : value;
+  }
+
+  private static void wipeArrays(char[]... values) {
+    for (var value : values) {
+      if (value != null) {
+        Arrays.fill(value, '\0');
+      }
+    }
   }
 
   /**
@@ -392,7 +463,8 @@ final class CatalogTree {
           live.handover.drop();
           live.handover = null;
         }
-        live.phase = new Live.ForPassword(true);
+        promptSecrets(
+            live, true, live.profile.ssh().enabled(), usesTlsPassphrase(live.profile), true);
       }
     });
   }
@@ -408,12 +480,24 @@ final class CatalogTree {
 
   /** The password dialog's Connect: with what was typed, kept for this session if asked to. */
   void connectWith(State s, Live live) {
-    char[] password = live.typed.toCharArray();
-    live.typed = "";
+    var db = live.askDbPassword ? live.typed.toCharArray() : orEmpty(live.password);
+    var ssh = live.askSshSecret ? live.typedSsh.toCharArray() : orEmpty(live.sshSecret);
+    var tls = live.askTlsPassphrase ? live.typedTls.toCharArray() : orEmpty(live.tlsPassphrase);
     if (live.keep) {
-      s.rememberPassword(live.id(), password.clone());
+      if (live.askDbPassword) {
+        s.rememberPassword(live.id(), db.clone());
+      }
+      if (live.askSshSecret && ssh.length > 0) {
+        s.rememberSshSecret(live.id(), ssh.clone());
+      }
+      if (live.askTlsPassphrase && tls.length > 0) {
+        s.rememberTlsPassphrase(live.id(), tls.clone());
+      }
+      live.askDbPassword = false;
+      live.askSshSecret = false;
+      live.askTlsPassphrase = false;
     }
-    connect(s, live, password);
+    connect(s, live, db, ssh, tls);
   }
 
   /**
@@ -425,19 +509,31 @@ final class CatalogTree {
       connect(s, live.id(), true);
       return;
     }
-    live.typed = "";
-    live.revealed = false;
-    live.keep = false;
-    live.phase = new Live.ForPassword(false);
+    var failure = live.phase instanceof Live.Failed f ? f.failure() : null;
+    // end() wiped the last attempt. Ask again for unsaved inputs as well as the refused one.
+    if (failure == ConnectionException.Failure.SSH_AUTH_REFUSED) {
+      live.askSshSecret = true;
+    } else if (failure == ConnectionException.Failure.TLS_CONFIG_INVALID) {
+      live.askTlsPassphrase = true;
+    } else {
+      live.askDbPassword = true;
+    }
+    password(s, live, live.driver);
   }
 
-  /** Opens the first connection, with the password, which is the live's now. */
-  private void connect(State s, Live live, char[] password) {
+  /** Opens the first connection, with the secrets, which are the live's now. */
+  private void connect(
+      State s, Live live, char[] password, char[] sshSecret, char[] tlsPassphrase) {
     var timeout = s.settings.connectTimeout();
+    live.typed = "";
+    live.typedSsh = "";
+    live.typedTls = "";
     live.password = password;
+    live.sshSecret = sshSecret;
+    live.tlsPassphrase = tlsPassphrase;
     live.phase = new Live.Connecting();
     live.lane = lane(s, live);
-    live.lane.open(servers, browsing(live.profile), password, live.driver, timeout);
+    live.lane.open(servers, browsing(live.profile), live.credentials(), live.driver, timeout);
     record Opened(ServerVersion version, String database) {}
     // Right behind the opening, which it fails as.
     live.connecting = live.lane.ask(
@@ -1109,7 +1205,7 @@ final class CatalogTree {
       if (readOnly) {
         profile = browsing(profile);
       }
-      lane.open(servers, profile, live.password, live.driver, s.settings.connectTimeout());
+      lane.open(servers, profile, live.credentials(), live.driver, s.settings.connectTimeout());
       lanes.put(key, lane);
     }
     return lane;
@@ -1176,9 +1272,10 @@ final class CatalogTree {
       profile = forAgent ? profile.withReadOnly(true) : browsing(profile);
     }
     if (forAgent) {
-      lane.openForAgent(servers, profile, live.password, live.driver, s.settings.connectTimeout());
+      lane.openForAgent(
+          servers, profile, live.credentials(), live.driver, s.settings.connectTimeout());
     } else {
-      lane.open(servers, profile, live.password, live.driver, s.settings.connectTimeout());
+      lane.open(servers, profile, live.credentials(), live.driver, s.settings.connectTimeout());
     }
     return new Live.Session(live, lane);
   }
@@ -1375,7 +1472,7 @@ final class CatalogTree {
    * from, or where that connection has ended and its password is gone.
    */
   static String words(Live live, String detail) {
-    return live == null || live.password == null || Probe.contains(detail, live.password)
+    return live == null || live.password == null || live.containsSecret(detail)
         ? ConnectionException.WITHHELD
         : detail;
   }
@@ -1424,7 +1521,7 @@ final class CatalogTree {
       lane.open(
           servers,
           browsing(live.profile.withDatabase(database)),
-          live.password,
+          live.credentials(),
           live.driver,
           s.settings.connectTimeout());
       live.lanes.put(database, lane);
@@ -1439,7 +1536,7 @@ final class CatalogTree {
   private static Exception checked(Live live, Exception error) {
     var detail = detail(error);
     // Without the password at hand nothing can be told apart, so nothing is shown.
-    boolean withheld = live.password == null || Probe.contains(detail, live.password);
+    boolean withheld = live.password == null || live.containsSecret(detail);
     var shown = withheld ? ConnectionException.WITHHELD : detail;
     return switch (error) {
       case ConnectionException e when e.failure() == ConnectionException.Failure.UNFIT -> e;
@@ -1713,11 +1810,7 @@ final class CatalogTree {
     live.counters.clear();
     live.writers.values().forEach(Lane::close);
     live.writers.clear();
-    if (live.password != null) {
-      Arrays.fill(live.password, '\0');
-      live.password = null;
-    }
-    live.typed = "";
+    live.wipeSecrets();
   }
 
   /** A window of tabs closed: what it was to ask goes to the main window. */
@@ -1923,7 +2016,10 @@ final class CatalogTree {
           yield new Trouble(
               Words.title(failure),
               join(note, detail),
-              failure == ConnectionException.Failure.LOGIN_REFUSED);
+              failure == ConnectionException.Failure.LOGIN_REFUSED
+                  || failure == ConnectionException.Failure.SSH_AUTH_REFUSED
+                  || failure == ConnectionException.Failure.TLS_CONFIG_INVALID
+                      && usesTlsPassphrase(p));
         }
         case Live.Lost l -> new Trouble("Disconnected", join(why(l), l.detail()), false);
         case Live.WithoutDrivers _ ->

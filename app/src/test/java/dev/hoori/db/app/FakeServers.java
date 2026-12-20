@@ -223,6 +223,8 @@ final class FakeServers implements Servers {
   private final AtomicInteger opened = new AtomicInteger(); // links numbered, also at once
   final List<String> done = new CopyOnWriteArrayList<>(); // the reads that returned
   final List<String> passwords = new CopyOnWriteArrayList<>();
+  final List<String> sshSecrets = new CopyOnWriteArrayList<>();
+  final List<String> tlsPassphrases = new CopyOnWriteArrayList<>();
   private final Map<String, Failure> closing = new ConcurrentHashMap<>();
   final List<String> closed = new CopyOnWriteArrayList<>(); // the links closed, by database
   final List<String> interrupted = new CopyOnWriteArrayList<>();
@@ -1009,6 +1011,18 @@ final class FakeServers implements Servers {
     if (interrupt) {
       Thread.currentThread().interrupt();
     }
+  }
+
+  @Override
+  public Link open(
+      ConnectionProfile profile,
+      dev.hoori.db.core.connect.Credentials credentials,
+      LoadedDriver driver,
+      Duration timeout)
+      throws ConnectionException {
+    sshSecrets.add(new String(credentials.sshSecret()));
+    tlsPassphrases.add(new String(credentials.tlsPassphrase()));
+    return open(profile, credentials.password(), driver, timeout);
   }
 
   @Override

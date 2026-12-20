@@ -46,20 +46,26 @@ import dev.hoori.db.core.connection.AgentAccess;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.connection.SshConfig;
 import dev.hoori.db.core.connection.Tls;
+import dev.hoori.db.core.connection.TlsConfig;
 import dev.hoori.db.core.dialect.Dialect;
 import dev.hoori.db.core.dialect.DocumentDialect;
 import dev.hoori.db.core.driver.DriverStore;
 import dev.hoori.db.core.secret.Keyring;
+import dev.hoori.db.core.secret.SecretKeys;
 import dev.hoori.db.core.secret.SecretStore;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 /**
  * The dialog that creates a connection or edits one: a form over its profile, with its password
@@ -95,8 +101,20 @@ final class ConnectionDialog {
       Part.of(ConnectionProfile::agentAccess, ConnectionProfile::withAgentAccess);
   static final Part<ConnectionProfile, Boolean> AGENT_AUTO_APPROVE =
       Part.of(ConnectionProfile::agentAutoApprove, ConnectionProfile::withAgentAutoApprove);
+  static final Part<ConnectionProfile, TlsConfig> TLS_CONFIG =
+      Part.of(ConnectionProfile::tlsConfig, ConnectionProfile::withTlsConfig);
+  static final Part<ConnectionProfile, SshConfig> SSH =
+      Part.of(ConnectionProfile::ssh, ConnectionProfile::withSsh);
+  static final Part<ConnectionProfile, Integer> SSH_PORT =
+      Part.of(p -> p.ssh().port(), (p, port) -> p.withSsh(p.ssh().withPort(port)));
 
   private static final String READ_ONLY_LABEL = "Read-only";
+  private static final String BROWSE_LABEL = "Browse…";
+  private static final String ALL_FILES_LABEL = "All files";
+  private static final String OPTIONAL_LABEL = "Optional";
+  private static final String CHOOSE_FILE_ERROR = "Could not choose file: ";
+  private static final String SAVED_KEYRING_PLACEHOLDER = "Unchanged, saved in the keyring";
+  private static final String KEPT_SESSION_PLACEHOLDER = "Unchanged, kept until HooriDB closes";
   private static final float SIDEBAR_FORM_WIDTH = 638;
   private static final String PROVIDER_KEY = "provider-";
   private static final List<Provider> PROVIDERS = List.of(Provider.values());
@@ -107,6 +125,7 @@ final class ConnectionDialog {
   enum Page {
     GENERAL("General"),
     SECURITY("Security & access"),
+    SSH("SSH"),
     DRIVER("Driver");
 
     final String title;
@@ -124,11 +143,22 @@ final class ConnectionDialog {
   private String pastedNote; // unused options or further hosts of a pasted connection string
   private String pastedError; // why a pasted connection string could not be read
   boolean triedToSave; // Save or a test was tried: the fields say what keeps them
-  // The kit's password field holds a String, which cannot be wiped; it goes with the dialog.
+  // The kit's password fields hold Strings, which cannot be wiped; they go with the dialog.
   String password = "";
   int passwordEdits; // tells a test's outcome that the password changed since
   boolean revealed;
+  String sshSecret = "";
+  int sshSecretEdits;
+  boolean sshSecretRevealed;
+  String tlsPassphrase = "";
+  int tlsPassphraseEdits;
+  boolean tlsPassphraseRevealed;
   boolean savePassword;
+  private boolean sshSecretStored;
+  private boolean tlsPassphraseStored;
+  private boolean sshHostTyped;
+  private boolean sshUserTyped;
+  private boolean sshKeyTyped;
   private Lookup passwordLookup = new Lookup.NotAsked();
   // What the keyring answered when it failed, or null: of a lookup or of a change, so it stays
   // apart from both, shown while the keyring is asked again after a change given up.
@@ -140,6 +170,7 @@ final class ConnectionDialog {
   // Name takes the focus as the dialog opens, never again: back on General the tab bar keeps it.
   private boolean switched;
   final Menu.State tlsMenu = new Menu.State();
+  final Menu.State sshHostKeyMenu = new Menu.State();
   final Popover.State colorPopover = new Popover.State();
   final ComboBox.State providerBox = new ComboBox.State();
   final ComboBox.State versionBox = new ComboBox.State();
@@ -171,27 +202,68 @@ final class ConnectionDialog {
 
     /**
      * @param slow the keyring has not answered for a while: Cancel gives up waiting for it
-     * @param held the typed password the change keeps for this session, wiped if given up; or null
+     * @param held typed secrets kept for this session, wiped if given up; or null
      */
-    record Changing(Work work, boolean slow, char[] held) implements Change {
-
-      @Override
-      public boolean equals(Object o) {
-        return o instanceof Changing c
-            && work.equals(c.work)
-            && slow == c.slow
-            && Arrays.equals(held, c.held);
-      }
-
-      @Override
-      public int hashCode() {
-        return Objects.hash(work, slow, Arrays.hashCode(held));
-      }
+    record Changing(Work work, boolean slow, SecretBatch held) implements Change {
 
       @Override
       public String toString() {
-        return "Changing[slow=" + slow + "]"; // never the password
+        return "Changing[slow=" + slow + "]"; // never any secret
       }
+    }
+  }
+
+  /** Held or moved secrets across DB password, SSH secret, and TLS key passphrase. */
+  private record SecretBatch(char[] db, char[] ssh, char[] tls) {
+
+    void wipe() {
+      wipeArray(db);
+      wipeArray(ssh);
+      wipeArray(tls);
+    }
+
+    private static void wipeArray(char[] value) {
+      if (value != null) {
+        Arrays.fill(value, '\0');
+      }
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof SecretBatch b
+          && Arrays.equals(db, b.db)
+          && Arrays.equals(ssh, b.ssh)
+          && Arrays.equals(tls, b.tls);
+    }
+
+    @Override
+    public int hashCode() {
+      return Objects.hash(Arrays.hashCode(db), Arrays.hashCode(ssh), Arrays.hashCode(tls));
+    }
+
+    @Override
+    public String toString() {
+      return "SecretBatch";
+    }
+  }
+
+  /** Keyring operations planned for one Save. */
+  private record SecretPlan(
+      SecretBatch put,
+      boolean deleteDb,
+      boolean deleteSsh,
+      boolean deleteTls,
+      boolean keepSsh,
+      boolean keepTls,
+      SecretBatch session) {
+
+    boolean needsKeyring() {
+      return put.db() != null
+          || put.ssh() != null
+          || put.tls() != null
+          || deleteDb
+          || deleteSsh
+          || deleteTls;
     }
   }
 
@@ -275,12 +347,22 @@ final class ConnectionDialog {
     page = Page.SECURITY;
   }
 
+  /** Shows SSH, as when a test fails at the SSH tunnel. */
+  void showSsh() {
+    if (page == Page.SSH) {
+      return;
+    }
+    leave();
+    page = Page.SSH;
+  }
+
   /** Leaving a tab closes its lists and pickers; leaving Driver also cancels its version read. */
   private void leave() {
     switched = true;
     colorPopover.close();
     providerBox.close();
     tlsMenu.close();
+    sshHostKeyMenu.close();
     versionBox.close();
     if (page == Page.DRIVER) {
       versions.stop();
@@ -297,7 +379,7 @@ final class ConnectionDialog {
     probe.lookUp(s, editing.value().provider(), version);
   }
 
-  /** Asks the keyring whether it holds a password for the profile edited, once there is one. */
+  /** Asks the keyring whether it holds secrets for the profile edited, once there is one. */
   void lookUp(State s) {
     boolean unknown;
     switch (passwordLookup) {
@@ -311,17 +393,22 @@ final class ConnectionDialog {
     if (secrets == null) {
       return;
     }
-    var id = editing.original().id();
+    var orig = editing.original();
+    var id = orig.id();
+    boolean checkSsh = orig.ssh().enabled();
+    boolean checkTls = orig.tls() != Tls.OFF && orig.tlsConfig().hasClientCert();
+    record Stored(boolean db, boolean ssh, boolean tls) {}
     var work = s.app.background(
         "look for a password",
-        () -> {
-          var secret = secrets.read(id);
-          secret.ifPresent(p -> Arrays.fill(p, '\0'));
-          return secret.isPresent();
-        },
+        () -> new Stored(
+            hasStored(secrets, SecretKeys.databasePassword(id)),
+            checkSsh && hasStored(secrets, SecretKeys.sshSecret(orig)),
+            checkTls && hasStored(secrets, SecretKeys.tlsPassphrase(id))),
         found -> {
-          passwordLookup = new Lookup.Known(found);
-          savePassword = found;
+          passwordLookup = new Lookup.Known(found.db());
+          sshSecretStored = found.ssh();
+          tlsPassphraseStored = found.tls();
+          savePassword = found.db() || found.ssh() || found.tls();
         },
         error -> {
           passwordLookup = new Lookup.Unknown();
@@ -335,6 +422,12 @@ final class ConnectionDialog {
         passwordLookup = new Lookup.Unknown();
       }
     });
+  }
+
+  private static boolean hasStored(SecretStore secrets, UUID key) throws IOException {
+    var secret = secrets.read(key);
+    secret.ifPresent(p -> Arrays.fill(p, '\0'));
+    return secret.isPresent();
   }
 
   /** Whether the keyring is being asked whether it holds a password. */
@@ -377,14 +470,28 @@ final class ConnectionDialog {
     };
   }
 
-  /** Whether the user changed anything, the password or whether it is saved included. */
+  /** Whether the keyring may hold any secret for the profile: unknown is not absent. */
+  private boolean lookupUnknown() {
+    return !(passwordLookup instanceof Lookup.Known);
+  }
+
+  /** Total edit counter across DB password, SSH secret, and TLS key passphrase. */
+  int secretEdits() {
+    return passwordEdits + sshSecretEdits + tlsPassphraseEdits;
+  }
+
+  /** Whether the user changed anything, any secret or whether secrets are saved included. */
   boolean changed() {
     return editing.changed()
         || portTyped()
+        || sshPortTyped()
         || !password.isEmpty()
+        || !sshSecret.isEmpty()
+        || !tlsPassphrase.isEmpty()
         || !isNew
             && switch (passwordLookup) {
-              case Lookup.Known(var stored) -> savePassword != stored;
+              case Lookup.Known(var stored) ->
+                savePassword != (stored || sshSecretStored || tlsPassphraseStored);
               // Not known to match: the choice is one to carry out.
               case Lookup.Unknown _ -> true;
               case Lookup.Asking a -> a.unknown();
@@ -402,11 +509,12 @@ final class ConnectionDialog {
         && !changing();
   }
 
-  /** Whether the form, the port's text included, holds a profile that can connect. */
+  /** Whether the form, the port fields included, holds a profile that can connect. */
   boolean formValid() {
     return pastedError == null
         && editing.valid()
         && !portTyped()
+        && !sshPortTyped()
         && editing.value().problems().isEmpty();
   }
 
@@ -415,14 +523,18 @@ final class ConnectionDialog {
     return editing.at(PORT).draft().error() != null;
   }
 
+  private boolean sshPortTyped() {
+    return editing.value().ssh().enabled() && editing.at(SSH_PORT).draft().error() != null;
+  }
+
   /** The connection id this dialog creates or edits. */
   UUID connectionId() {
     return editing.value().id();
   }
 
   /**
-   * Saves the password where the user wants it, then the profile, and closes; a failure keeps it
-   * open. A password already kept moves when the user changes where: into the keyring from this
+   * Saves secrets where the user wants them, then the profile, and closes; a failure keeps it
+   * open. Secrets already kept move when the user changes where: into the keyring from this
    * session, or out of the keyring into this session.
    */
   void save(State s) {
@@ -437,63 +549,100 @@ final class ConnectionDialog {
     if (guardBeforeSave(s, profile, id)) {
       return;
     }
-    if (profile.provider().fileBased()) {
-      finishSave(s, profile, null, false);
-      return;
-    }
     var secrets = s.secrets();
-    boolean keep = savePassword && secrets != null;
-    char[] typed = password.isEmpty() ? null : password.toCharArray();
-    char[] put = keep ? toKeyring(s, id, typed) : null;
-    // Unknown is not absent: where the keyring may hold one, it is asked to delete it.
-    boolean takeOut = !keep && secrets != null && mayHold();
+    var plan = planSecrets(s, profile, secrets);
     keyringError = null;
-    if (put == null && !takeOut) {
-      finishSave(s, profile, keep ? null : typed, false);
+    if (!plan.needsKeyring()) {
+      finishSave(s, profile, plan.session(), false, false, false);
       return;
     }
-    move(s, profile, secrets, put, typed);
+    move(s, profile, secrets, plan);
   }
 
-  /**
-   * The password to put into the keyring: the one typed, or else the one this session keeps,
-   * unless the keyring holds it already; null for none.
-   */
-  private char[] toKeyring(State s, UUID id, char[] typed) {
-    if (typed != null) {
-      return typed;
-    }
-    return holds() ? null : s.rememberedCopy(id);
-  }
-
-  /**
-   * Puts the password into the keyring, or takes it out where {@code put} is null, and then saves
-   * the profile; a failure keeps the dialog open.
-   */
-  private void move(
-      State s, ConnectionProfile profile, SecretStore secrets, char[] put, char[] typed) {
+  private SecretPlan planSecrets(State s, ConnectionProfile profile, SecretStore secrets) {
+    var orig = editing.original();
     var id = profile.id();
-    char[] held = put == null ? typed : null;
+    boolean keep = savePassword && secrets != null;
+    boolean sameSsh = sameSshLogin();
+    boolean useSsh = profile.ssh().enabled();
+    boolean useTls = profile.tls() != Tls.OFF && profile.tlsConfig().hasClientCert();
+    boolean origTls = orig.tls() != Tls.OFF && orig.tlsConfig().hasClientCert();
+    var db = planSlot(
+        keep,
+        !profile.provider().fileBased(),
+        secrets != null,
+        holds(),
+        mayHold(),
+        password,
+        () -> s.rememberedCopy(id));
+    var ssh = planSlot(
+        keep,
+        useSsh,
+        secrets != null,
+        sameSsh && sshSecretStored,
+        sameSsh && (sshSecretStored || lookupUnknown()),
+        sshSecret,
+        () -> sameSsh ? s.rememberedSshSecretCopy(id) : null);
+    var tls = planSlot(
+        keep,
+        useTls,
+        secrets != null,
+        tlsPassphraseStored,
+        tlsPassphraseStored || lookupUnknown() && origTls,
+        tlsPassphrase,
+        () -> s.rememberedTlsPassphraseCopy(id));
+    return new SecretPlan(
+        new SecretBatch(db.put(), ssh.put(), tls.put()),
+        db.delete(),
+        ssh.delete() || !sameSsh && secrets != null && orig.ssh().enabled(),
+        tls.delete(),
+        useSsh && sameSsh,
+        useTls,
+        new SecretBatch(db.session(), ssh.session(), tls.session()));
+  }
+
+  private record SlotPlan(char[] put, boolean delete, char[] session) {}
+
+  private static SlotPlan planSlot(
+      boolean keep,
+      boolean active,
+      boolean hasKeyring,
+      boolean storedInKeyring,
+      boolean mayExistInKeyring,
+      String typedText,
+      java.util.function.Supplier<char[]> remembered) {
+    char[] typed = active && !typedText.isEmpty() ? typedText.toCharArray() : null;
+    boolean storeInKeyring = keep && active;
+    char[] put = storeInKeyring ? toKeyring(typed, storedInKeyring, remembered).orElse(null) : null;
+    boolean delete = !storeInKeyring && hasKeyring && mayExistInKeyring;
+    char[] session = storeInKeyring ? null : typed;
+    return new SlotPlan(put, delete, session);
+  }
+
+  private static Optional<char[]> toKeyring(
+      char[] typed, boolean stored, java.util.function.Supplier<char[]> remembered) {
+    if (typed != null) {
+      return Optional.of(typed);
+    }
+    return stored ? Optional.empty() : Optional.ofNullable(remembered.get());
+  }
+
+  /**
+   * Applies the planned keyring stores/deletes and then saves the profile; a failure keeps the
+   * dialog open.
+   */
+  private void move(State s, ConnectionProfile profile, SecretStore secrets, SecretPlan plan) {
+    var original = editing.original();
     var work = s.app.background(
         "move a password",
-        () -> {
-          if (put != null) {
-            try {
-              secrets.store(id, put);
-            } finally {
-              Arrays.fill(put, '\0');
-            }
-            return null;
-          }
-          return takeOut(secrets, id, typed);
-        },
-        old -> moved(s, profile, put, typed, old),
-        error -> notMoved(s, put, typed, error));
-    var changing = new Change.Changing(work, false, held);
+        () -> applyKeyring(secrets, original, profile, plan),
+        old -> moved(s, profile, plan, old),
+        error -> notMoved(s, plan, error));
+    var changing = new Change.Changing(work, false, plan.session());
     change = changing;
     s.app.after(State.KEYRING_SECONDS, () -> {
       if (change == changing) { // a late patience of an earlier change is dropped
-        change = new Change.Changing(work, true, held);
+        change = new Change.Changing(work, true, plan.session());
         if (s.guard.quitting()) {
           giveUp(s); // closing never waits for a keyring that does not answer
         }
@@ -501,54 +650,135 @@ final class ConnectionDialog {
     });
   }
 
-  /**
-   * Deletes the keyring's password, and gives back the one it held where none was typed, for this
-   * session to keep; null for none.
-   */
-  private static char[] takeOut(SecretStore secrets, UUID id, char[] typed) throws IOException {
-    char[] old = typed == null ? secrets.read(id).orElse(null) : null;
+  private static SecretBatch applyKeyring(
+      SecretStore secrets, ConnectionProfile original, ConnectionProfile profile, SecretPlan plan)
+      throws IOException {
+    var id = profile.id();
+    char[] oldDb = null;
+    char[] oldSsh = null;
+    char[] oldTls = null;
     try {
-      secrets.delete(id);
+      storeIfPresent(secrets, SecretKeys.databasePassword(id), plan.put().db());
+      if (plan.deleteDb()) {
+        oldDb = profile.provider().fileBased()
+            ? deleteOnly(secrets, id)
+            : takeOut(secrets, id, plan.session().db());
+      }
+      storeIfPresent(secrets, SecretKeys.sshSecret(profile), plan.put().ssh());
+      if (plan.deleteSsh()) {
+        oldSsh = plan.keepSsh()
+            ? takeOut(secrets, SecretKeys.sshSecret(original), plan.session().ssh())
+            : deleteOnly(secrets, SecretKeys.sshSecret(original));
+      }
+      storeIfPresent(secrets, SecretKeys.tlsPassphrase(id), plan.put().tls());
+      if (plan.deleteTls()) {
+        oldTls = plan.keepTls()
+            ? takeOut(secrets, SecretKeys.tlsPassphrase(id), plan.session().tls())
+            : deleteOnly(secrets, SecretKeys.tlsPassphrase(id));
+      }
+      return new SecretBatch(oldDb, oldSsh, oldTls);
+    } catch (IOException | RuntimeException e) {
+      new SecretBatch(oldDb, oldSsh, oldTls).wipe();
+      throw e;
+    } finally {
+      plan.put().wipe();
+    }
+  }
+
+  private static void storeIfPresent(SecretStore secrets, UUID key, char[] put) throws IOException {
+    if (put != null) {
+      secrets.store(key, put);
+    }
+  }
+
+  private static char[] deleteOnly(SecretStore secrets, UUID key) throws IOException {
+    secrets.delete(key);
+    return new char[0];
+  }
+
+  /**
+   * Deletes the keyring's secret, and gives back the one it held where none was typed, for this
+   * session to keep; empty when none was kept.
+   */
+  private static char[] takeOut(SecretStore secrets, UUID key, char[] typed) throws IOException {
+    char[] old = typed == null ? secrets.read(key).orElse(null) : null;
+    try {
+      secrets.delete(key);
     } catch (IOException e) {
       if (old != null) {
         Arrays.fill(old, '\0');
       }
       throw e;
     }
-    return old;
+    return old == null ? new char[0] : old;
   }
 
-  /** The keyring did as asked: the profile is saved, with the password this session keeps. */
-  private void moved(State s, ConnectionProfile profile, char[] put, char[] typed, char[] old) {
-    passwordLookup = new Lookup.Known(put != null); // where the password is now, as was done
-    char[] session = null;
-    if (put == null) {
-      session = typed != null ? typed : old;
+  /** The keyring did as asked: the profile is saved, with the secrets this session keeps. */
+  private void moved(State s, ConnectionProfile profile, SecretPlan plan, SecretBatch old) {
+    boolean dbInKeyring = !plan.deleteDb() && (plan.put().db() != null || holds());
+    boolean sshInKeyring =
+        plan.put().ssh() != null || !plan.deleteSsh() && sameSshLogin() && sshSecretStored;
+    boolean tlsInKeyring = !plan.deleteTls() && (plan.put().tls() != null || tlsPassphraseStored);
+    passwordLookup = new Lookup.Known(dbInKeyring);
+    sshSecretStored = sshInKeyring;
+    tlsPassphraseStored = tlsInKeyring;
+    var session = new SecretBatch(
+        pickSession(plan.deleteDb(), plan.session().db(), old.db()).orElse(null),
+        pickSession(plan.deleteSsh() && plan.keepSsh(), plan.session().ssh(), old.ssh())
+            .orElse(null),
+        pickSession(plan.deleteTls() && plan.keepTls(), plan.session().tls(), old.tls())
+            .orElse(null));
+    finishSave(s, profile, session, dbInKeyring, sshInKeyring, tlsInKeyring);
+  }
+
+  private static Optional<char[]> pickSession(boolean tookOut, char[] typed, char[] old) {
+    if (typed != null) {
+      if (old != null) {
+        Arrays.fill(old, '\0');
+      }
+      return Optional.of(typed);
     }
-    finishSave(s, profile, session, put != null);
+    if (tookOut && old != null && old.length > 0) {
+      return Optional.of(old);
+    }
+    if (old != null) {
+      Arrays.fill(old, '\0');
+    }
+    return Optional.empty();
   }
 
   /** The keyring failed: nothing is saved, and the dialog says what it answered. */
-  private void notMoved(State s, char[] put, char[] typed, Exception error) {
+  private void notMoved(State s, SecretPlan plan, Exception error) {
     change = new Change.None();
     s.guard.drop(act);
     keyringError = State.messageOf(error);
-    if (put == null && typed != null) {
-      Arrays.fill(typed, '\0');
-    }
+    plan.session().wipe();
     s.keyringFailed();
   }
 
-  /**
-   * @param session the password to keep for this session, or null
-   * @param inKeyring whether the keyring has the password now
-   */
-  private void finishSave(State s, ConnectionProfile profile, char[] session, boolean inKeyring) {
+  private void finishSave(
+      State s,
+      ConnectionProfile profile,
+      SecretBatch session,
+      boolean dbInKeyring,
+      boolean sshInKeyring,
+      boolean tlsInKeyring) {
     change = new Change.None();
-    if (session != null) {
-      s.rememberPassword(profile.id(), session);
-    } else if (inKeyring) {
-      s.forgetPassword(profile.id());
+    var id = profile.id();
+    if (session.db() != null) {
+      s.rememberPassword(id, session.db());
+    } else if (dbInKeyring || profile.provider().fileBased()) {
+      s.forgetPassword(id);
+    }
+    if (session.ssh() != null) {
+      s.rememberSshSecret(id, session.ssh());
+    } else if (sshInKeyring || !profile.ssh().enabled() || !sameSshLogin()) {
+      s.forgetSshSecret(id);
+    }
+    if (session.tls() != null) {
+      s.rememberTlsPassphrase(id, session.tls());
+    } else if (tlsInKeyring || profile.tls() == Tls.OFF || !profile.tlsConfig().hasClientCert()) {
+      s.forgetTlsPassphrase(id);
     }
     apply(s, profile);
   }
@@ -573,7 +803,7 @@ final class ConnectionDialog {
     change = new Change.None();
     passwordLookup = new Lookup.Unknown(); // not known now, and asked again before it counts
     if (held != null) {
-      Arrays.fill(held, '\0');
+      held.wipe();
     }
     keyringError = GAVE_UP;
     s.guard.drop(act);
@@ -586,7 +816,7 @@ final class ConnectionDialog {
   /** Puts the profile in place and closes; its consoles were locked since their answers. */
   private void apply(State s, ConnectionProfile profile) {
     s.guard.drop(act);
-    password = "";
+    clearSecrets();
     probe.close();
     versions.close();
     s.dialogs.dialog = null;
@@ -642,6 +872,12 @@ final class ConnectionDialog {
     }
   }
 
+  private void clearSecrets() {
+    password = "";
+    sshSecret = "";
+    tlsPassphrase = "";
+  }
+
   void close(State s) {
     s.guard.drop(act); // the way out a Save asked for goes with the dialog
     colorPopover.close();
@@ -651,7 +887,7 @@ final class ConnectionDialog {
     probe.close();
     versions.close();
     over = Over.NONE;
-    password = "";
+    clearSecrets();
     s.dialogs.dialog = null;
   }
 
@@ -677,10 +913,18 @@ final class ConnectionDialog {
       editing.at(DATABASE).set("");
       editing.at(PORT).draft().clear();
       editing.at(TLS).set(ConnectionProfile.tlsByDefault(""));
+      editing.at(TLS_CONFIG).set(TlsConfig.NONE);
+      editing.at(SSH).set(SshConfig.OFF);
+      editing.at(SSH_PORT).draft().clear();
       portByHand = false;
       tlsByHand = false;
       hostTyped = false;
+      sshHostTyped = false;
+      sshUserTyped = false;
+      sshKeyTyped = false;
       password("");
+      sshSecret("");
+      tlsPassphrase("");
     }
     editing.at(DRIVER_VERSION).set(null); // a version of the other kind's driver
     if (provider.traits() instanceof Dialect) {
@@ -758,6 +1002,16 @@ final class ConnectionDialog {
     passwordEdits++;
   }
 
+  private void sshSecret(String secret) {
+    this.sshSecret = secret;
+    sshSecretEdits++;
+  }
+
+  private void tlsPassphrase(String passphrase) {
+    this.tlsPassphrase = passphrase;
+    tlsPassphraseEdits++;
+  }
+
   /** The text field, with the look of an error where a test's failure concerns it too. */
   private El marked(Probe.At at, El field) {
     return probe.marks(at) ? TextField.invalid(field) : field;
@@ -804,20 +1058,43 @@ final class ConnectionDialog {
       case HOST_MISSING -> "Enter the server's name or address.";
       case HOST_INVALID -> "Enter one host name or IP address, without port or protocol.";
       case PORT_OUT_OF_RANGE -> "Enter a port from 1 to 65535.";
-      case DATABASE_HAS_NUL, USER_HAS_NUL -> "Remove the NUL character.";
+      case DATABASE_HAS_NUL, USER_HAS_NUL, SSH_USER_HAS_NUL -> "Remove the NUL character.";
       case DATABASE_NAME_INVALID, AUTH_DATABASE_NAME_INVALID ->
         "Use a name of fewer than 64 bytes, without spaces or any of / \\ . \" $";
+      case TLS_CA_CERT_INVALID -> "Choose a valid CA certificate file path.";
+      case TLS_CLIENT_CERT_MISSING ->
+        "Choose a client certificate file when a client private key is set.";
+      case TLS_CLIENT_CERT_INVALID -> "Choose a valid client certificate file path.";
+      case TLS_CLIENT_KEY_INVALID -> "Choose a valid client private key file path.";
+      case SSH_HOST_MISSING -> "Enter the SSH host name or IP address.";
+      case SSH_HOST_INVALID -> "Enter one SSH host name or IP address, without port or protocol.";
+      case SSH_PORT_OUT_OF_RANGE -> "Enter an SSH port from 1 to 65535.";
+      case SSH_USER_MISSING -> "Enter the SSH user name.";
+      case SSH_KEY_FILE_MISSING -> "Choose an SSH private key file.";
+      case SSH_KEY_FILE_INVALID -> "Choose a valid SSH private key file path.";
+      case SSH_KNOWN_HOSTS_INVALID ->
+        "Choose a valid known_hosts file path, or leave blank for ~/.ssh/known_hosts.";
+      case SSH_WITH_SRV -> "SSH tunnels cannot be combined with MongoDB SRV discovery.";
     };
   }
 
   private String error(Set<ConnectionProfile.Problem> problems, ConnectionProfile.Field field) {
     for (var problem : problems) {
-      if (problem.field() == field
-          && (problem != ConnectionProfile.Problem.HOST_MISSING || hostTyped || triedToSave)) {
+      if (problem.field() == field && showProblem(problem)) {
         return text(problem);
       }
     }
     return null;
+  }
+
+  private boolean showProblem(ConnectionProfile.Problem problem) {
+    return switch (problem) {
+      case HOST_MISSING -> hostTyped || triedToSave;
+      case SSH_HOST_MISSING -> sshHostTyped || triedToSave;
+      case SSH_USER_MISSING -> sshUserTyped || triedToSave;
+      case SSH_KEY_FILE_MISSING -> sshKeyTyped || triedToSave;
+      default -> true;
+    };
   }
 
   /** Why the password cannot be saved, or what happens to it when it is not; null for nothing. */
@@ -856,7 +1133,8 @@ final class ConnectionDialog {
             >= SIDEBAR_FORM_WIDTH + 4 * t.space().xl() + 2 * t.size().stroke();
     El tabContent = switch (page) {
       case GENERAL -> generalTab(s, open, sidebar);
-      case SECURITY -> securityTab(open);
+      case SECURITY -> securityTab(s, open);
+      case SSH -> sshTab(s, open);
       case DRIVER -> driverTab(s, open);
     };
     El tabs = Tabs.tabs(
@@ -899,18 +1177,24 @@ final class ConnectionDialog {
         options);
   }
 
-  /** Title badges for TLS, Read-only and YOLO while each is on. */
+  /** Title badges for TLS, SSH, Read-only and YOLO while each is on. */
   private static El[] badges(ConnectionProfile p) {
     El tlsBadge = switch (p.tls()) {
       case OFF -> null;
       case VERIFIED -> Badge.badge(Badge.Kind.SUCCESS, "TLS");
       case ENCRYPTED -> Badge.badge(Badge.Kind.WARNING, "TLS unverified");
     };
+    El sshBadge = null;
+    if (p.ssh().enabled()) {
+      sshBadge = p.ssh().hostKey() == SshConfig.HostKey.VERIFY
+          ? Badge.badge(Badge.Kind.NEUTRAL, "SSH")
+          : Badge.badge(Badge.Kind.WARNING, "SSH unverified");
+    }
     El readOnlyBadge = p.readOnly() ? Badge.badge(Badge.Kind.NEUTRAL, READ_ONLY_LABEL) : null;
     El yoloBadge = p.agentAccess() != AgentAccess.OFF && p.agentAutoApprove()
         ? Badge.badge(Badge.Kind.DANGER, "YOLO")
         : null;
-    return new El[] {tlsBadge, readOnlyBadge, yoloBadge};
+    return new El[] {tlsBadge, sshBadge, readOnlyBadge, yoloBadge};
   }
 
   /** Keep the fields on the same focus path when the provider list moves above them. */
@@ -1001,8 +1285,8 @@ final class ConnectionDialog {
         });
   }
 
-  /** TLS, Read-only, Agents and YOLO in one settings group. */
-  private El securityTab(boolean open) {
+  /** TLS, custom certificates, Read-only, Agents and YOLO in one tab. */
+  private El securityTab(State s, boolean open) {
     Theme t = Theme.CURRENT.get();
     var p = editing.value();
     if (p.provider().fileBased() || p.provider().usesDatabaseUrl()) {
@@ -1063,7 +1347,362 @@ final class ConnectionDialog {
             readOnly,
             Group.row("Agents", null, agentsControl),
             yoloRow(p, open)));
+    if (p.tls() != Tls.OFF) {
+      body.child(Form.form(Form.Labels.BESIDE, tlsCertEntries(s, open, p)));
+    }
     return body;
+  }
+
+  private void updateTlsConfig(UnaryOperator<TlsConfig> update) {
+    editing.at(TLS_CONFIG).set(update.apply(editing.value().tlsConfig()));
+  }
+
+  boolean sameSshLogin() {
+    return !isNew
+        && editing.original().ssh().enabled()
+        && SecretKeys.sshSecret(editing.original()).equals(SecretKeys.sshSecret(editing.value()));
+  }
+
+  private void updateSsh(UnaryOperator<SshConfig> update) {
+    var before = editing.value();
+    editing.at(SSH).set(update.apply(before.ssh()));
+    if (!SecretKeys.sshSecret(before).equals(SecretKeys.sshSecret(editing.value()))) {
+      sshSecret("");
+      sshSecretRevealed = false;
+    }
+  }
+
+  private Form.Entry[] tlsCertEntries(State s, boolean open, ConnectionProfile p) {
+    var cfg = p.tlsConfig();
+    var problems = p.problems();
+    var tlsConfigError = probe.error(Probe.At.TLS_CONFIG);
+    var entries = new ArrayList<Form.Entry>();
+    if (p.tls() == Tls.VERIFIED) {
+      entries.add(field(
+              "CA certificate",
+              pathControl(
+                  s,
+                  open,
+                  "tls-ca-cert",
+                  cfg.caCert(),
+                  "System trust store by default (PEM or DER)",
+                  "Choose CA certificate",
+                  "Certificates",
+                  new String[] {"pem", "crt", "cer", "der"},
+                  v -> updateTlsConfig(c -> c.withCaCert(v))))
+          .error(or(
+              error(problems, ConnectionProfile.Field.TLS_CA_CERT),
+              cfg.hasClientCert() ? null : tlsConfigError)));
+    }
+    entries.add(field(
+            "Client certificate",
+            pathControl(
+                s,
+                open,
+                "tls-client-cert",
+                cfg.clientCert(),
+                "Optional (PEM or PKCS#12 .p12/.pfx)",
+                "Choose client certificate",
+                "Certificates",
+                new String[] {"pem", "crt", "cer", "p12", "pfx"},
+                v -> updateTlsConfig(c -> c.withClientCert(v))))
+        .error(or(error(problems, ConnectionProfile.Field.TLS_CLIENT_CERT), tlsConfigError)));
+    entries.add(field(
+            "Client private key",
+            pathControl(
+                s,
+                open,
+                "tls-client-key",
+                cfg.clientKey(),
+                "Optional for PKCS#12 or combined PEM",
+                "Choose client private key",
+                "Private keys",
+                new String[] {"pem", "key", "der"},
+                v -> updateTlsConfig(c -> c.withClientKey(v))))
+        .error(error(problems, ConnectionProfile.Field.TLS_CLIENT_KEY)));
+    if (cfg.hasClientCert() || cfg.hasClientKey()) {
+      entries.add(field(
+              "Key passphrase",
+              revealable(
+                      passwordField(
+                              Prop.of(() -> tlsPassphrase, open ? this::tlsPassphrase : null),
+                              secretPlaceholder(
+                                  tlsPassphraseStored,
+                                  !isNew
+                                      && s.remembersTlsPassphrase(
+                                          editing.original().id()),
+                                  OPTIONAL_LABEL))
+                          .key("tls-passphrase")
+                          .wFull(),
+                      tlsPassphraseRevealed,
+                      () -> tlsPassphraseRevealed = !tlsPassphraseRevealed)
+                  .wFull())
+          .error(tlsConfigError));
+    }
+    return entries.toArray(Form.Entry[]::new);
+  }
+
+  /** SSH tunnel settings: bastion host, authentication, and known_hosts verification. */
+  private El sshTab(State s, boolean open) {
+    Theme t = Theme.CURRENT.get();
+    var p = editing.value();
+    if (p.provider().fileBased() || p.provider().usesDatabaseUrl()) {
+      return col()
+          .wFull()
+          .key("page-ssh")
+          .padding(t.space().l(), 0, 0, 0)
+          .child(Callout.callout(
+              Callout.Kind.INFO, "SSH tunnels are available for network servers only.", null));
+    }
+    var ssh = p.ssh();
+    var srvError = p.problems().contains(ConnectionProfile.Problem.SSH_WITH_SRV)
+        ? text(ConnectionProfile.Problem.SSH_WITH_SRV)
+        : null;
+    El toggle = Group.switchRow(
+            "Use SSH tunnel",
+            "Forward the database connection through an SSH bastion host.",
+            Prop.of(() -> ssh.enabled(), open ? this::toggleSsh : null))
+        .key("ssh-enabled");
+    if (srvError != null) {
+      toggle.invalid(true).errorMessage(srvError);
+    }
+    El body = col()
+        .wFull()
+        .key("page-ssh")
+        .padding(t.space().l(), 0, 0, 0)
+        .gap(t.space().m())
+        .child(Group.group(toggle));
+    if (p.srv()) {
+      body.child(Callout.callout(
+          Callout.Kind.WARNING,
+          "SSH tunnels cannot be combined with MongoDB SRV discovery.",
+          "Turn off Servers from DNS on General to connect through an SSH tunnel."));
+    }
+    if (ssh.enabled()) {
+      body.child(Form.form(Form.Labels.BESIDE, sshEntries(s, open, p)));
+    }
+    return body;
+  }
+
+  private void toggleSsh(boolean enabled) {
+    updateSsh(s -> s.withEnabled(enabled));
+    if (!enabled) {
+      editing.at(SSH_PORT).draft().clear();
+    }
+  }
+
+  private Form.Entry[] sshEntries(State s, boolean open, ConnectionProfile p) {
+    Theme t = Theme.CURRENT.get();
+    var ssh = p.ssh();
+    var problems = p.problems();
+    var entries = new ArrayList<Form.Entry>();
+    entries.add(Form.row(
+        field(
+                "SSH host",
+                marked(
+                    Probe.At.SSH_HOST,
+                    textField(
+                            ssh.host(),
+                            "Bastion host name or IP",
+                            open
+                                ? v -> {
+                                  sshHostTyped = true;
+                                  updateSsh(cur -> cur.withHost(v));
+                                }
+                                : null)
+                        .key("ssh-host")
+                        .wFull()))
+            .required()
+            .grow()
+            .error(or(
+                error(problems, ConnectionProfile.Field.SSH_HOST), probe.error(Probe.At.SSH_HOST))),
+        field(
+                "Port",
+                valueField(
+                        Format.INTEGER,
+                        ssh.port(),
+                        String.valueOf(SshConfig.DEFAULT_PORT),
+                        editing.at(SSH_PORT).draft(),
+                        open ? v -> updateSsh(cur -> cur.withPort(v)) : null)
+                    .key("ssh-port")
+                    .maxLength(5)
+                    .w(3 * t.size().control()))
+            .required()
+            .error(or(
+                error(problems, ConnectionProfile.Field.SSH_PORT),
+                probe.error(Probe.At.SSH_PORT)))));
+    entries.add(field(
+            "SSH user",
+            marked(
+                Probe.At.SSH_USER,
+                textField(
+                        ssh.user(),
+                        "User name",
+                        open
+                            ? v -> {
+                              sshUserTyped = true;
+                              updateSsh(cur -> cur.withUser(v));
+                            }
+                            : null)
+                    .key("ssh-user")
+                    .wFull()))
+        .required()
+        .error(
+            or(error(problems, ConnectionProfile.Field.SSH_USER), probe.error(Probe.At.SSH_USER))));
+    entries.add(field(
+        "Authentication",
+        Segmented.segmented(
+                List.of(SshConfig.Auth.values()),
+                ssh.auth(),
+                ConnectionDialog::sshAuthLabel,
+                open ? v -> updateSsh(cur -> cur.withAuth(v)) : null)
+            .key("ssh-auth")
+            .label("SSH authentication")));
+    addSshAuthEntries(s, open, ssh, problems, entries);
+    addSshHostKeyEntries(s, open, ssh, problems, entries);
+    return entries.toArray(Form.Entry[]::new);
+  }
+
+  private void addSshAuthEntries(
+      State s,
+      boolean open,
+      SshConfig ssh,
+      Set<ConnectionProfile.Problem> problems,
+      List<Form.Entry> entries) {
+    var placeholder = secretPlaceholder(
+        sameSshLogin() && sshSecretStored,
+        sameSshLogin() && s.remembersSshSecret(editing.original().id()),
+        ssh.auth() == SshConfig.Auth.KEY ? OPTIONAL_LABEL : null);
+    if (ssh.auth() == SshConfig.Auth.KEY) {
+      entries.add(field(
+              "Private key",
+              pathControl(
+                  s,
+                  open,
+                  "ssh-key-file",
+                  ssh.keyFile(),
+                  "Path to private key (OpenSSH, PEM, Ed25519, RSA)",
+                  "Choose SSH private key",
+                  "SSH private keys",
+                  new String[] {"*"},
+                  v -> {
+                    sshKeyTyped = true;
+                    updateSsh(cur -> cur.withKeyFile(v));
+                  }))
+          .required()
+          .error(or(
+              error(problems, ConnectionProfile.Field.SSH_KEY_FILE),
+              probe.error(Probe.At.SSH_AUTH))));
+    }
+    entries.add(field(
+            ssh.auth() == SshConfig.Auth.KEY ? "Passphrase" : "SSH password",
+            revealable(
+                    passwordField(
+                            Prop.of(() -> sshSecret, open ? this::sshSecret : null), placeholder)
+                        .key("ssh-secret")
+                        .wFull(),
+                    sshSecretRevealed,
+                    () -> sshSecretRevealed = !sshSecretRevealed)
+                .wFull())
+        .error(probe.error(Probe.At.SSH_AUTH)));
+  }
+
+  private void addSshHostKeyEntries(
+      State s,
+      boolean open,
+      SshConfig ssh,
+      Set<ConnectionProfile.Problem> problems,
+      List<Form.Entry> entries) {
+    var hostKeyError = probe.error(Probe.At.SSH_HOST_KEY);
+    El hostKeySelect = Select.select(
+            List.of(SshConfig.HostKey.values()),
+            ssh.hostKey(),
+            ConnectionDialog::sshHostKeyLabel,
+            sshHostKeyMenu,
+            open ? v -> updateSsh(cur -> cur.withHostKey(v)) : null)
+        .key("ssh-host-key");
+    if (hostKeyError != null) {
+      hostKeySelect.invalid(true).errorMessage(hostKeyError);
+    }
+    var hostKeyField = field("Host key", hostKeySelect).error(hostKeyError);
+    if (ssh.hostKey() == SshConfig.HostKey.UNVERIFIED) {
+      hostKeyField.warning("Accepts any SSH host key without verifying it against known_hosts.");
+    }
+    entries.add(hostKeyField);
+    if (ssh.hostKey() == SshConfig.HostKey.VERIFY) {
+      entries.add(field(
+              "Known hosts",
+              pathControl(
+                  s,
+                  open,
+                  "ssh-known-hosts",
+                  ssh.knownHostsFile(),
+                  "~/.ssh/known_hosts by default",
+                  "Choose known_hosts file",
+                  "Known hosts",
+                  new String[] {"*"},
+                  v -> updateSsh(cur -> cur.withKnownHostsFile(v))))
+          .error(or(error(problems, ConnectionProfile.Field.SSH_KNOWN_HOSTS), hostKeyError)));
+    }
+  }
+
+  private static String sshAuthLabel(SshConfig.Auth auth) {
+    return switch (auth) {
+      case KEY -> "Private key";
+      case PASSWORD -> "Password";
+    };
+  }
+
+  private static String sshHostKeyLabel(SshConfig.HostKey hostKey) {
+    return switch (hostKey) {
+      case VERIFY -> "Verify (known_hosts)";
+      case UNVERIFIED -> "Accept any host key";
+    };
+  }
+
+  private El pathControl(
+      State s,
+      boolean open,
+      String key,
+      String value,
+      String placeholder,
+      String title,
+      String filterName,
+      String[] extensions,
+      Consumer<String> onChange) {
+    return row()
+        .wFull()
+        .gap(Theme.CURRENT.get().space().s())
+        .align(Style.Align.CENTER)
+        .child(textField(value, placeholder, open ? onChange : null).key(key).grow(1))
+        .child(button(
+                SECONDARY,
+                BROWSE_LABEL,
+                open ? () -> choosePath(s, title, filterName, extensions, onChange) : null)
+            .key(key + "-browse"));
+  }
+
+  private void choosePath(
+      State s, String title, String filterName, String[] extensions, Consumer<String> onChange) {
+    var picker = FileDialog.open(title).filter(filterName, extensions);
+    if (extensions.length != 1 || !"*".equals(extensions[0])) {
+      picker = picker.filter(ALL_FILES_LABEL, "*");
+    }
+    s.app.fileDialog(
+        picker,
+        choice -> {
+          if (!choice.cancelled()) {
+            onChange.accept(choice.path().toAbsolutePath().toString());
+          }
+        },
+        error -> pastedError = CHOOSE_FILE_ERROR + error);
+  }
+
+  private static String secretPlaceholder(boolean stored, boolean inSession, String fallback) {
+    if (stored) {
+      return SAVED_KEYRING_PLACEHOLDER;
+    }
+    return inSession ? KEPT_SESSION_PLACEHOLDER : fallback;
   }
 
   /**
@@ -1123,7 +1762,7 @@ final class ConnectionDialog {
     return Form.row(
         field(
                 "Name",
-                textField(locked(open, e.at(NAME)), p.host().isBlank() ? "Optional" : p.host())
+                textField(locked(open, e.at(NAME)), p.host().isBlank() ? OPTIONAL_LABEL : p.host())
                     .key("name")
                     .autofocus(switched ? null : Boolean.TRUE)
                     .wFull())
@@ -1154,7 +1793,7 @@ final class ConnectionDialog {
           .child(textField(p.host(), "File path or jdbc:h2:…", open ? this::databaseAddress : null)
               .key("host")
               .grow(1))
-          .child(button(SECONDARY, "Browse…", open ? () -> chooseH2(s, false) : null))
+          .child(button(SECONDARY, BROWSE_LABEL, open ? () -> chooseH2(s, false) : null))
           .child(button(SECONDARY, "New…", open && !p.readOnly() ? () -> chooseH2(s, true) : null));
       var problem = hostTyped || triedToSave ? error(problems, ConnectionProfile.Field.HOST) : null;
       var database = field("Database", control)
@@ -1167,7 +1806,7 @@ final class ConnectionDialog {
     var address = address(s, open, problems);
     var database = field(
             "Database",
-            textField(locked(open, editing.at(DATABASE)), "Optional")
+            textField(locked(open, editing.at(DATABASE)), OPTIONAL_LABEL)
                 .key("database")
                 .wFull())
         .error(
@@ -1186,7 +1825,7 @@ final class ConnectionDialog {
         .child(textField(p.host(), "Full path", open ? v -> file(v) : null)
             .key("file")
             .grow(1))
-        .child(button(SECONDARY, "Browse…", open ? () -> chooseFile(s, false) : null))
+        .child(button(SECONDARY, BROWSE_LABEL, open ? () -> chooseFile(s, false) : null))
         .child(button(SECONDARY, "New…", open && !p.readOnly() ? () -> chooseFile(s, true) : null));
     var problem =
         hostTyped || triedToSave ? error(p.problems(), ConnectionProfile.Field.HOST) : null;
@@ -1215,7 +1854,7 @@ final class ConnectionDialog {
         ? FileDialog.save("New H2 database").fileName("database.mv.db")
         : FileDialog.open("Open H2 database");
     s.app.fileDialog(
-        picker.filter("H2 databases", "mv.db").filter("All files", "*"),
+        picker.filter("H2 databases", "mv.db").filter(ALL_FILES_LABEL, "*"),
         choice -> {
           if (choice.cancelled()) return;
           var path = choice.path().toAbsolutePath().toString();
@@ -1223,7 +1862,7 @@ final class ConnectionDialog {
             path = path.substring(0, path.length() - ".mv.db".length());
           databaseAddress(path);
         },
-        error -> pastedError = "Could not choose file: " + error);
+        error -> pastedError = CHOOSE_FILE_ERROR + error);
   }
 
   private void chooseFile(State s, boolean create) {
@@ -1233,7 +1872,7 @@ final class ConnectionDialog {
     s.app.fileDialog(
         picker
             .filter("SQLite databases", "sqlite", "sqlite3", "db", "db3")
-            .filter("All files", "*"),
+            .filter(ALL_FILES_LABEL, "*"),
         choice -> {
           if (choice.cancelled()) return;
           var path = choice.path().toAbsolutePath();
@@ -1250,7 +1889,7 @@ final class ConnectionDialog {
               },
               error -> pastedError = "Could not create file: " + State.messageOf(error));
         },
-        error -> pastedError = "Could not choose file: " + error);
+        error -> pastedError = CHOOSE_FILE_ERROR + error);
   }
 
   /** Whether DNS lists the servers, which only a server of documents asks. */
@@ -1384,11 +2023,7 @@ final class ConnectionDialog {
 
   /** Where the password is kept while none is typed; null where none is kept. */
   private String passwordPlaceholder(State s) {
-    if (holds()) {
-      return "Unchanged, saved in the keyring";
-    }
-    boolean inSession = !isNew && s.remembers(editing.original().id());
-    return inSession ? "Unchanged, kept until HooriDB closes" : null;
+    return secretPlaceholder(holds(), !isNew && s.remembers(editing.original().id()), null);
   }
 
   /** What the keyring and a test have to say, under the form. */

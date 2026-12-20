@@ -883,6 +883,48 @@ class WorkspaceStoreTest {
   }
 
   @Test
+  void tlsConfigAndSshRoundTripAndAreOmittedByDefault() throws IOException {
+    var ca = Path.of("ca.pem").toAbsolutePath().toString();
+    var cert = Path.of("client.pem").toAbsolutePath().toString();
+    var key = Path.of("client.key").toAbsolutePath().toString();
+    var sshKey = Path.of("id_ed25519").toAbsolutePath().toString();
+    var knownHosts = Path.of("known_hosts").toAbsolutePath().toString();
+    var secured = PROFILES
+        .get(0)
+        .withTls(Tls.VERIFIED)
+        .withTlsConfig(new TlsConfig(ca, cert, key))
+        .withSsh(new SshConfig(
+            true,
+            "bastion.example.net",
+            2222,
+            "ops",
+            SshConfig.Auth.KEY,
+            sshKey,
+            SshConfig.HostKey.VERIFY,
+            knownHosts));
+    var passwordSsh = PROFILES
+        .get(1)
+        .withSsh(SshConfig.OFF
+            .withEnabled(true)
+            .withHost("10.0.0.1")
+            .withUser("admin")
+            .withAuth(SshConfig.Auth.PASSWORD)
+            .withHostKey(SshConfig.HostKey.UNVERIFIED));
+    var plain = PROFILES.get(2);
+    var store = new WorkspaceStore(folder);
+    store.save(flat(List.of(secured, passwordSsh, plain)));
+    var reloaded = store.load().connections();
+    assertEquals(secured, reloaded.get(0));
+    assertEquals(passwordSsh, reloaded.get(1));
+    assertEquals(plain, reloaded.get(2));
+    var json = entries();
+    assertTrue(json.get(0).has("tlsConfig"));
+    assertTrue(json.get(0).has("ssh"));
+    assertFalse(json.get(2).has("tlsConfig"), "empty tlsConfig is omitted");
+    assertFalse(json.get(2).has("ssh"), "default ssh is omitted");
+  }
+
+  @Test
   void aFolderInPlaceOfTheFileIsSaidSo(@TempDir Path folder) throws IOException {
     Files.createDirectories(folder.resolve(WorkspaceStore.FILE));
     var store = new WorkspaceStore(folder);

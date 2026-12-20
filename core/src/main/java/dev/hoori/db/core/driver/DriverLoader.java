@@ -20,9 +20,23 @@ import java.util.List;
  */
 sealed class DriverLoader extends URLClassLoader {
   private static final String BRIDGES = "dev.hoori.db.core.document.mongo.";
+  private static final String TLS_SOCKET_FACTORY = "dev.hoori.db.core.connect.TlsSocketFactory";
+  private static final ClassLoader CORE = DriverLoader.class.getClassLoader();
 
   private DriverLoader(String name, URL[] urls) {
     super(name, urls, ClassLoader.getPlatformClassLoader());
+  }
+
+  @Override
+  protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+    if (name.equals(TLS_SOCKET_FACTORY)) {
+      var loaded = CORE.loadClass(name);
+      if (resolve) {
+        resolveClass(loaded);
+      }
+      return loaded;
+    }
+    return super.loadClass(name, resolve);
   }
 
   static LoadedDriver open(Driver driver, String version, List<URL> files) throws DriverException {
@@ -64,8 +78,6 @@ sealed class DriverLoader extends URLClassLoader {
   // and lets it see core's other classes, the values it speaks in, from core's class loader. The
   // driver's own classes see nothing of core: none of them names it.
   private static final class Bridging extends DriverLoader {
-
-    private static final ClassLoader CORE = DriverLoader.class.getClassLoader();
 
     Bridging(String name, URL[] urls) {
       super(name, urls);

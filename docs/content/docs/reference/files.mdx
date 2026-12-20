@@ -35,10 +35,10 @@ Subfolders kept here:
 
 ## Passwords
 
-Passwords are never written to `workspace.json`. When **Save in system keyring** is enabled:
+HooriDB stores paths to SSH keys and TLS files in `workspace.json`. It keeps database passwords, SSH passwords or key passphrases and TLS key passphrases out of that file. With **Save in system keyring** enabled, each secret has a separate entry. The database password uses the connection ID. The other entries use separate IDs derived from the connection.
 
-- Windows: stored in Windows Credential Manager as local-machine generic credentials named `HooriDB:<connection-id>`.
-- Linux: stored in the desktop Secret Service (such as GNOME Keyring or KWallet) via `libsecret`, labeled `HooriDB <connection-id>` under schema `dev.hoori.db.Secret`.
+- Windows: stored in Windows Credential Manager as local-machine generic credentials named `HooriDB:<id>`.
+- Linux: stored in the desktop Secret Service (such as GNOME Keyring or KWallet) via `libsecret`, labeled `HooriDB <id>` under schema `dev.hoori.db.Secret`.
 
 ## Application files
 

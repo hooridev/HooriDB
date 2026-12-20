@@ -130,8 +130,10 @@ final class State {
   private boolean unsaved; // the workspace differs from what was last written
   Keyring keyring; // null while it is looked up
   private boolean lookingForKeyring;
-  // Passwords typed but not saved, for this session only.
+  // Secrets typed but not saved in the keyring, for this session only.
   private final Map<UUID, char[]> passwords = new HashMap<>();
+  private final Map<UUID, char[]> sshSecrets = new HashMap<>();
+  private final Map<UUID, char[]> tlsPassphrases = new HashMap<>();
   Node selected; // the selected node of the catalog, or null
   final Dialogs dialogs = new Dialogs(); // the main window's dialogs that are open
   final Guard guard = new Guard(); // the one act that waits
@@ -756,7 +758,7 @@ final class State {
     dialogs.dialog = ConnectionDialog.edit(this, profile);
   }
 
-  /** A copy of the profile under a new id, after it; without its password. */
+  /** A copy of the profile under a new id, after it; without its secrets. */
   void duplicate(ConnectionProfile profile) {
     var copy = new ConnectionProfile(
         UUID.randomUUID(),
@@ -772,7 +774,10 @@ final class State {
         profile.readOnly(),
         profile.srv(),
         profile.authDatabase(),
-        AgentAccess.OFF); // a copy is shown to agents only when the user says so
+        AgentAccess.OFF, // a copy is shown to agents only when the user says so
+        false,
+        profile.tlsConfig(),
+        profile.ssh());
     change(workspace.after(profile.id(), copy));
     selected = new Node.Connection(copy.id());
     persist();
@@ -793,6 +798,9 @@ final class State {
             || !old.host().equals(profile.host())
             || old.port() != profile.port()
             || old.srv() != profile.srv()
+            || old.ssh().enabled() != profile.ssh().enabled()
+            || !old.ssh().host().equals(profile.ssh().host())
+            || old.ssh().port() != profile.ssh().port()
             || !database(old).equals(database(profile)))) {
       var gone = new ArrayList<Tab>(tables(profile.id()));
       gone.addAll(comparisons(profile.id()));
@@ -991,10 +999,12 @@ final class State {
     removal.start(this, act, profiles, folder);
   }
 
-  /** Its password is out of the keyring: the connection goes, with its tabs and its history. */
+  /** Its secrets are out of the keyring: the connection goes, with its tabs and its history. */
   void discard(ConnectionProfile profile) {
     agents.revoke(this, profile.id(), "The connection was deleted.");
     forgetPassword(profile.id());
+    forgetSshSecret(profile.id());
+    forgetTlsPassphrase(profile.id());
     catalog.drop(this, profile.id());
     closeTabs(profile.id()); // its consoles, and with them their texts
     keeping.forget(profile.id());
@@ -1088,6 +1098,59 @@ final class State {
   char[] rememberedCopy(UUID id) {
     char[] password = passwords.get(id);
     return password == null ? null : password.clone();
+  }
+
+  /** Keeps an SSH secret for this session; the array is the state's now. */
+  void rememberSshSecret(UUID id, char[] secret) {
+    forgetSshSecret(id);
+    sshSecrets.put(id, secret);
+  }
+
+  void forgetSshSecret(UUID id) {
+    char[] old = sshSecrets.remove(id);
+    if (old != null) {
+      Arrays.fill(old, '\0');
+    }
+  }
+
+  /** Whether an SSH secret for the connection is kept for this session. */
+  boolean remembersSshSecret(UUID id) {
+    return sshSecrets.containsKey(id);
+  }
+
+  /** A copy of the SSH secret kept for this session, for its caller to wipe; null for none. */
+  char[] rememberedSshSecretCopy(UUID id) {
+    char[] secret = sshSecrets.get(id);
+    return secret == null ? null : secret.clone();
+  }
+
+  /** Keeps a TLS key passphrase for this session; the array is the state's now. */
+  void rememberTlsPassphrase(UUID id, char[] passphrase) {
+    forgetTlsPassphrase(id);
+    tlsPassphrases.put(id, passphrase);
+  }
+
+  void forgetTlsPassphrase(UUID id) {
+    char[] old = tlsPassphrases.remove(id);
+    if (old != null) {
+      Arrays.fill(old, '\0');
+    }
+  }
+
+  /** Whether a TLS key passphrase for the connection is kept for this session. */
+  boolean remembersTlsPassphrase(UUID id) {
+    return tlsPassphrases.containsKey(id);
+  }
+
+  /** A copy of the TLS key passphrase kept for this session, for its caller to wipe; null. */
+  char[] rememberedTlsPassphraseCopy(UUID id) {
+    char[] passphrase = tlsPassphrases.get(id);
+    return passphrase == null ? null : passphrase.clone();
+  }
+
+  private static void wipeAll(Map<UUID, char[]> map) {
+    map.values().forEach(s -> Arrays.fill(s, '\0'));
+    map.clear();
   }
 
   /**
@@ -2597,6 +2660,9 @@ final class State {
     }
     agents.stop(this);
     catalog.closeAll(this); // nothing waits for a server
+    wipeAll(passwords);
+    wipeAll(sshSecrets);
+    wipeAll(tlsPassphrases);
     for (Windows.Handle window : app.windows().all()) {
       window.close();
     }

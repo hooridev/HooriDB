@@ -3,14 +3,22 @@ package dev.hoori.db.core.connect;
 import dev.hoori.db.core.connect.ConnectionException.Failure;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.connection.Tls;
+import dev.hoori.db.core.dialect.ConnectDialect;
 import dev.hoori.db.core.driver.LoadedDriver;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
+import java.io.IOException;
+import java.security.cert.X509Certificate;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Opens, tests and closes connections to the server of a profile. Each call blocks. The driver
@@ -20,6 +28,13 @@ import java.util.Properties;
  */
 public final class Connector {
 
+  private static final String LOOPBACK = "127.0.0.1";
+  private static final String PASSWORD_PROPERTY = "password";
+
+  // Active SSH tunnel leases held by open JDBC connections, released on close or abort.
+  private static final Map<Connection, SshTunnels.Lease> TUNNELS =
+      Collections.synchronizedMap(new IdentityHashMap<>());
+
   private Connector() {}
 
   private interface Step<T> {
@@ -28,37 +43,49 @@ public final class Connector {
 
   /**
    * Opens a connection to the profile's server as its user, with the password, and reads which
-   * server it is and which database it is on. The time limit applies to reaching the server,
-   * logging in and those reads, which the driver may answer with a query; the connection has none
-   * afterwards. A read-only profile's connection is read-only at the server: the dialect's {@link
-   * dev.hoori.db.core.dialect.ConnectDialect#readOnly} makes every later transaction of the
-   * session read-only, so that the server refuses what writes.
+   * server it is and which database it is on.
    */
   public static Opened open(
       ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
       throws ConnectionException {
-    return open(profile, password, driver, timeout, false);
+    return open(profile, Credentials.of(password), driver, timeout, false);
+  }
+
+  /**
+   * Opens a connection to the profile's server using full credentials (database password, optional
+   * SSH secret, and optional TLS key passphrase).
+   */
+  public static Opened open(
+      ConnectionProfile profile, Credentials credentials, LoadedDriver driver, Duration timeout)
+      throws ConnectionException {
+    return open(profile, credentials, driver, timeout, false);
   }
 
   /**
    * As {@link #open(ConnectionProfile, char[], LoadedDriver, Duration)}, with the driver's loading
-   * of local files turned off ({@link dev.hoori.db.core.dialect.ConnectDialect#noLocalFiles}), for
-   * AI agent sessions.
+   * of local files turned off ({@link ConnectDialect#noLocalFiles}), for AI agent sessions.
    */
   public static Opened openForAgent(
       ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
       throws ConnectionException {
-    return open(profile, password, driver, timeout, true);
+    return open(profile, Credentials.of(password), driver, timeout, true);
+  }
+
+  /** As {@link #openForAgent(ConnectionProfile, char[], LoadedDriver, Duration)} with credentials. */
+  public static Opened openForAgent(
+      ConnectionProfile profile, Credentials credentials, LoadedDriver driver, Duration timeout)
+      throws ConnectionException {
+    return open(profile, credentials, driver, timeout, true);
   }
 
   private static Opened open(
       ConnectionProfile profile,
-      char[] password,
+      Credentials credentials,
       LoadedDriver driver,
       Duration timeout,
       boolean noLocalFiles)
       throws ConnectionException {
-    return connect(profile, password, driver, timeout, noLocalFiles, connection -> {
+    return connect(profile, credentials, driver, timeout, noLocalFiles, true, connection -> {
       // Not JDBC's setReadOnly, with which MySQL Connector/J refuses by its own reading of the
       // text, in place of the server's error.
       var readOnly = profile.provider().dialect().connecting().readOnly();
@@ -86,7 +113,14 @@ public final class Connector {
   public static Server test(
       ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
       throws ConnectionException {
-    return connect(profile, password, driver, timeout, false, connection -> {
+    return test(profile, Credentials.of(password), driver, timeout);
+  }
+
+  /** Connects to the profile's server with full credentials, reads what it is, and disconnects. */
+  public static Server test(
+      ConnectionProfile profile, Credentials credentials, LoadedDriver driver, Duration timeout)
+      throws ConnectionException {
+    return connect(profile, credentials, driver, timeout, false, false, connection -> {
       try (connection) {
         var metadata = connection.getMetaData();
         return new Server(metadata.getDatabaseProductName(), metadata.getDatabaseProductVersion());
@@ -95,9 +129,8 @@ public final class Connector {
   }
 
   /**
-   * Closes the connection. A failure to close is not reported: the connection is gone either way.
-   * An interrupt of the calling thread waits until it is closed, so that the driver can still say
-   * goodbye to the server instead of dropping the socket.
+   * Closes the connection and releases any SSH tunnel lease attached to it. A failure to close is
+   * not reported: the connection is gone either way.
    */
   public static void close(Connection connection) {
     var interrupted = Thread.interrupted();
@@ -106,66 +139,263 @@ public final class Connector {
     } catch (SQLException | RuntimeException _) {
       // Nothing is left to do with a connection that cannot even be closed.
     } finally {
+      release(connection);
       if (interrupted) {
         Thread.currentThread().interrupt();
       }
     }
   }
 
+  /** Aborts the connection and releases its tunnel, returning false if the driver failed to abort. */
+  public static boolean abort(Connection connection) {
+    try {
+      connection.abort(Runnable::run);
+      return true;
+    } catch (SQLException | RuntimeException _) {
+      return false;
+    } finally {
+      release(connection);
+    }
+  }
+
+  /** Releases any SSH tunnel lease attached to {@code connection} (used on abort as well as close). */
+  public static void release(Connection connection) {
+    var lease = TUNNELS.remove(connection);
+    if (lease != null) {
+      lease.close();
+    }
+  }
+
   private static <T> T connect(
       ConnectionProfile profile,
-      char[] password,
+      Credentials credentials,
       LoadedDriver driver,
       Duration timeout,
       boolean noLocalFiles,
+      boolean sharedTunnel,
       Step<T> step)
       throws ConnectionException {
-    var provider = profile.provider();
-    String url;
-    var properties = new Properties();
-    try {
-      var parameters = provider.parameters(profile);
-      url = parameters.url();
-      properties.putAll(parameters.properties());
-    } catch (ConnectionProfile.UnfitException e) {
-      throw new ConnectionException(e.problems());
-    }
-    if (noLocalFiles) {
-      properties.putAll(provider.dialect().connecting().noLocalFiles());
+    var problems = profile.problems();
+    if (!problems.isEmpty()) {
+      throw new ConnectionException(problems);
     }
     Opening.checkInterrupted();
-    properties.putAll(provider.dialect().connecting().timeouts(timeout));
-    if (!provider.fileBased()) {
-      properties.setProperty("user", profile.user());
-    }
-    // JDBC takes the password only as a String, which cannot be wiped; it is dropped from the
-    // properties once the driver is done with them, and the driver may keep a copy of its own.
-    var secret = !provider.fileBased() && password.length > 0 ? new String(password) : null;
-    if (secret != null) {
-      properties.setProperty("password", secret);
-    }
+    var relayError = new AtomicReference<String>();
     var opening = new Opening<T>(
         Connector::discard,
-        thrown ->
-            thrown instanceof ConnectionException e ? e : Failures.of(profile, secret, thrown));
-    return opening.run(provider, timeout, result -> {
-      Connection connection = null;
+        thrown -> thrown instanceof ConnectionException e
+            ? Failures.checked(e, credentials)
+            : Failures.of(profile, credentials, thrown, relayError.get()));
+    var attempt = new Attempt(profile, driver, timeout, noLocalFiles, sharedTunnel);
+    return opening.run(
+        profile.provider(),
+        timeout,
+        credentials,
+        (creds, result) -> runConnect(attempt, creds, relayError, step, result));
+  }
+
+  private record Attempt(
+      ConnectionProfile profile,
+      LoadedDriver driver,
+      Duration timeout,
+      boolean noLocalFiles,
+      boolean sharedTunnel) {}
+
+  private static <T> void runConnect(
+      Attempt attempt,
+      Credentials creds,
+      AtomicReference<String> relayError,
+      Step<T> step,
+      java.util.concurrent.CompletableFuture<T> result) {
+    Connection connection = null;
+    var profile = attempt.profile();
+    try (var prepared = prepare(attempt, creds)) {
       try {
-        connection = driver.connect(url, properties);
-        refuseOtherServer(provider, connection);
-        checkAccess(profile, connection);
-        if (result.complete(step.apply(connection))) {
-          connection = null;
-        }
-      } catch (Exception e) {
-        result.completeExceptionally(e);
+        Opening.checkInterrupted();
+        connection = attempt.driver().connect(prepared.url, prepared.properties);
       } finally {
-        properties.remove("password");
-        if (connection != null) {
-          close(connection);
+        relayError.set(prepared.lastRelayError());
+        prepared.closeTransient();
+      }
+      refuseOtherServer(profile.provider(), connection);
+      checkAccess(profile, connection);
+      var value = step.apply(connection);
+      if (value instanceof Opened opened) {
+        var lease = prepared.takeLease();
+        if (lease != null) {
+          TUNNELS.put(opened.connection(), lease);
         }
       }
-    });
+      if (result.complete(value)) {
+        connection = null;
+      }
+    } catch (Exception e) {
+      result.completeExceptionally(e);
+    } finally {
+      if (connection != null) {
+        close(connection);
+      }
+    }
+  }
+
+  private static Prepared prepare(Attempt attempt, Credentials creds)
+      throws ConnectionException, IOException {
+    var profile = attempt.profile();
+    var timeout = attempt.timeout();
+    var material = TlsMaterial.load(profile.tls(), profile.tlsConfig(), creds.tlsPassphrase());
+    Opening.checkInterrupted();
+    var provider = profile.provider();
+    var connecting = provider.dialect().connecting();
+    SshTunnels.Lease lease = null;
+    TlsSocketFactory.Token token = null;
+    TlsMaterial.TempStores stores = TlsMaterial.TempStores.NONE;
+    try {
+      var target = profile;
+      if (profile.ssh().enabled()) {
+        lease = attempt.sharedTunnel()
+            ? SshTunnels.acquire(
+                profile.ssh(), creds.sshSecret(), profile.host(), profile.port(), timeout)
+            : SshTunnels.openDedicated(
+                profile.ssh(), creds.sshSecret(), profile.host(), profile.port(), timeout);
+        if (connecting.tunnelMode() == ConnectDialect.TunnelMode.LOCAL_PORT) {
+          target = profile.withHost(LOOPBACK).withPort(lease.localPort());
+        }
+      }
+      var parameters = provider.parameters(target);
+      var properties = new Properties();
+      properties.putAll(parameters.properties());
+      if (lease != null && connecting.tunnelMode() == ConnectDialect.TunnelMode.SOCKS5) {
+        properties.putAll(connecting.socksProxy(LOOPBACK, lease.socksPort()));
+      }
+      if (profile.tls() != Tls.OFF) {
+        var tlsResult = configureTls(profile, material, lease, connecting, timeout, properties);
+        token = tlsResult.token();
+        stores = tlsResult.stores();
+      }
+      if (attempt.noLocalFiles()) {
+        properties.putAll(connecting.noLocalFiles());
+      }
+      properties.putAll(connecting.timeouts(timeout));
+      applyLogin(provider, profile, creds.password(), properties);
+      var prepared = new Prepared(parameters.url(), properties, lease, token, stores);
+      lease = null;
+      token = null;
+      stores = TlsMaterial.TempStores.NONE;
+      return prepared;
+    } catch (ConnectionProfile.UnfitException e) {
+      throw new ConnectionException(e.problems());
+    } finally {
+      if (token != null) {
+        token.close();
+      }
+      stores.close();
+      if (lease != null) {
+        lease.close();
+      }
+    }
+  }
+
+  private record TlsWiring(TlsSocketFactory.Token token, TlsMaterial.TempStores stores) {}
+
+  private static TlsWiring configureTls(
+      ConnectionProfile profile,
+      TlsMaterial material,
+      SshTunnels.Lease lease,
+      ConnectDialect connecting,
+      Duration timeout,
+      Properties properties)
+      throws ConnectionException, IOException {
+    if (connecting.usesSslSocketFactory()) {
+      if (material.isEmpty() && lease == null) {
+        return new TlsWiring(null, TlsMaterial.TempStores.NONE);
+      }
+      var token = TlsSocketFactory.register(
+          material.sslContext(profile.tls()),
+          profile.host(),
+          profile.port(),
+          profile.tls() == Tls.VERIFIED);
+      properties.putAll(connecting.tlsWithFactory(profile.tls(), token.id()));
+      return new TlsWiring(token, TlsMaterial.TempStores.NONE);
+    }
+    X509Certificate pinned = null;
+    if (lease != null && profile.tls() == Tls.VERIFIED && connecting.preflightTlsOverTunnel()) {
+      pinned = MariaDbTlsPreflight.verify(
+          lease.localPort(),
+          profile.host(),
+          profile.port(),
+          material.sslContext(Tls.VERIFIED),
+          timeout);
+    }
+    if (pinned == null && material.isEmpty()) {
+      return new TlsWiring(null, TlsMaterial.TempStores.NONE);
+    }
+    var stores = material.tempStores(pinned);
+    properties.putAll(connecting.tlsStores(
+        profile.tls(), stores.trustFile(), stores.keyFile(), stores.password(), pinned != null));
+    return new TlsWiring(null, stores);
+  }
+
+  private static void applyLogin(
+      Provider provider, ConnectionProfile profile, char[] password, Properties properties) {
+    if (provider.fileBased()) {
+      return;
+    }
+    properties.setProperty("user", profile.user());
+    if (password.length > 0) {
+      properties.setProperty(PASSWORD_PROPERTY, new String(password));
+    }
+  }
+
+  private static final class Prepared implements AutoCloseable {
+    final String url;
+    final Properties properties;
+    private SshTunnels.Lease lease;
+    private TlsSocketFactory.Token token;
+    private TlsMaterial.TempStores stores;
+
+    Prepared(
+        String url,
+        Properties properties,
+        SshTunnels.Lease lease,
+        TlsSocketFactory.Token token,
+        TlsMaterial.TempStores stores) {
+      this.url = url;
+      this.properties = properties;
+      this.lease = lease;
+      this.token = token;
+      this.stores = stores;
+    }
+
+    String lastRelayError() {
+      return lease == null ? null : lease.lastRelayError();
+    }
+
+    SshTunnels.Lease takeLease() {
+      var taken = lease;
+      lease = null;
+      return taken;
+    }
+
+    void closeTransient() {
+      properties.remove(PASSWORD_PROPERTY);
+      if (token != null) {
+        token.close();
+        token = null;
+      }
+      if (stores != null) {
+        stores.close();
+        stores = null;
+      }
+    }
+
+    @Override
+    public void close() {
+      closeTransient();
+      if (lease != null) {
+        lease.close();
+        lease = null;
+      }
+    }
   }
 
   // A test returns only a Server and already closed its connection on the worker.

@@ -18,6 +18,7 @@ import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
+import dev.hoori.db.core.connect.TlsSocketFactory;
 import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Tls;
@@ -328,6 +329,28 @@ public final class PostgreSql implements Dialect {
     @Override
     public Map<String, String> tls(Tls tls) {
       return TLS_PROPERTIES.get(tls);
+    }
+
+    @Override
+    public boolean usesSslSocketFactory() {
+      return true;
+    }
+
+    @Override
+    public Map<String, String> tlsWithFactory(Tls tls, String token) {
+      if (tls == Tls.OFF) {
+        return tls(Tls.OFF);
+      }
+      // Under VERIFIED, TlsSocketFactory enforces HTTPS hostname verification against the real
+      // target host during startHandshake(); verify-ca avoids redundant check against 127.0.0.1.
+      var mode = tls == Tls.VERIFIED ? "verify-ca" : "require";
+      return Map.of(
+          SSL_MODE,
+          mode,
+          "sslfactory",
+          TlsSocketFactory.class.getName(),
+          TlsSocketFactory.ARG_PROPERTY,
+          token);
     }
 
     // A moment as text alone, in the session's zone as the server writes it: pgjdbc writes one it

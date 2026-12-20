@@ -9,6 +9,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -25,6 +26,23 @@ record Opening<T>(Consumer<T> discard, Function<Throwable, ConnectionException> 
     if (Thread.currentThread().isInterrupted()) {
       throw cancelled();
     }
+  }
+
+  // The worker can outlive a cancellation. Only it can wipe its copy safely.
+  T run(
+      Provider provider,
+      Duration timeout,
+      Credentials credentials,
+      BiConsumer<Credentials, CompletableFuture<T>> connect)
+      throws ConnectionException {
+    var copy = credentials.copy();
+    return run(provider, timeout, result -> {
+      try {
+        connect.accept(copy, result);
+      } finally {
+        copy.wipe();
+      }
+    });
   }
 
   T run(Provider provider, Duration timeout, Consumer<CompletableFuture<T>> connect)
