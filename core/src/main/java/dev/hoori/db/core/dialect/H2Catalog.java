@@ -71,14 +71,19 @@ final class H2Catalog implements EmbeddedSql.Catalog {
   }
 
   private static String columns(String prefix, int size) {
+    // OFFSET 0 keeps H2 from pushing each column into the subquery and rereading the key metadata.
     return """
         SELECT %sc.column_name, COALESCE(DATA_TYPE_SQL(c.table_schema,c.table_name,'TABLE',c.dtd_identifier),c.data_type),
           c.is_nullable='YES', k.ordinal_position, c.column_default, FALSE
         FROM information_schema.columns c
-        LEFT JOIN information_schema.table_constraints p ON p.table_schema=c.table_schema
-          AND p.table_name=c.table_name AND p.constraint_type='PRIMARY KEY'
-        LEFT JOIN information_schema.key_column_usage k ON k.constraint_schema=p.constraint_schema
-          AND k.constraint_name=p.constraint_name AND k.column_name=c.column_name
+        LEFT JOIN (
+          SELECT table_schema,table_name,column_name,ordinal_position
+          FROM information_schema.key_column_usage
+          WHERE (constraint_schema,constraint_name) IN (
+            SELECT constraint_schema,constraint_name FROM information_schema.table_constraints
+            WHERE constraint_type='PRIMARY KEY')
+          OFFSET 0 ROWS
+        ) k ON k.table_schema=c.table_schema AND k.table_name=c.table_name AND k.column_name=c.column_name
         WHERE %s ORDER BY c.table_name,c.ordinal_position""".formatted(prefix, named(size));
   }
 

@@ -4,6 +4,7 @@ import static dev.hoori.db.core.connection.Provider.H2;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.hoori.db.core.catalog.Catalog;
+import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
@@ -186,6 +187,38 @@ class H2Test {
       var search = new Search("stock", Search.Match.CONTAINS, false);
       assertEquals(
           1, Finder.search(c, H2, item, search, false).columns().getFirst().rows());
+    }
+  }
+
+  @Test
+  void columnReadsMatchPrimaryKeysBySchemaTableAndColumn() throws Exception {
+    try (var c = open(MEMORY)) {
+      execute(c, "CREATE SCHEMA inventory");
+      execute(c, """
+          CREATE TABLE inventory."Stock item"("Item id" INT CONSTRAINT item_key PRIMARY KEY)
+          """);
+      execute(c, """
+          CREATE TABLE "Stock item"("Item id" INT, code VARCHAR(12), PRIMARY KEY(code,"Item id"))
+          """);
+      execute(c, """
+          CREATE TABLE notes("Item id" INT CONSTRAINT item_key UNIQUE, label VARCHAR(24) DEFAULT 'new')
+          """);
+      var stock = new Table(PUBLIC, "Stock item", Table.Kind.TABLE);
+      var notes = new Table(PUBLIC, "NOTES", Table.Kind.TABLE);
+      var tables = List.of(stock, notes);
+      var expected = Map.of(
+          stock.name(),
+          List.of(
+              new Column(stock, "Item id", "INTEGER", false, 2),
+              new Column(stock, "CODE", "CHARACTER VARYING(12)", false, 1)),
+          notes.name(),
+          List.of(
+              new Column(notes, "Item id", "INTEGER", true, 0),
+              new Column(notes, "LABEL", "CHARACTER VARYING(24)", true, 0, "'new'")));
+      assertEquals(expected, Catalog.columns(c, H2, PUBLIC, tables));
+      for (var table : tables) {
+        assertEquals(expected.get(table.name()), Catalog.columns(c, H2, table));
+      }
     }
   }
 
