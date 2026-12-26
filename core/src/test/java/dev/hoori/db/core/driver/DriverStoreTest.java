@@ -164,7 +164,7 @@ public class DriverStoreTest {
 
   @Test
   void aDownloadLandsInStorageOnceAndWorksOffline() throws Exception {
-    var jar = FakeDriver.jar("1", temp);
+    var jar = FakeDriver.jar("1");
     repository.publish(DRIVER, "1.0.0", jar, Sum.SHA256, NOW);
     var progress = new ArrayList<long[]>();
     store.download(DRIVER, "1.0.0", (done, total) -> progress.add(new long[] {done, total}));
@@ -231,7 +231,7 @@ public class DriverStoreTest {
 
   @Test
   void anInterruptedThreadIsCancelledWithoutANetworkToo() throws Exception {
-    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1", temp), Sum.SHA256, NOW);
+    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1"), Sum.SHA256, NOW);
     store.download(DRIVER, "1.0.0", DriverStore.Progress.NONE);
     repository.offline = true;
     Thread.currentThread().interrupt();
@@ -253,7 +253,7 @@ public class DriverStoreTest {
         () -> store.download(DRIVER, "1.0.0", DriverStore.Progress.NONE));
     assertEquals(List.of(), files());
 
-    repository.publish(DRIVER, "2.0.0", FakeDriver.jar("2", temp), Sum.SHA256, NOW);
+    repository.publish(DRIVER, "2.0.0", FakeDriver.jar("2"), Sum.SHA256, NOW);
     store.download(DRIVER, "2.0.0", DriverStore.Progress.NONE);
     var stored = storage.resolve("dev.hoori.fake/fake-jdbc/2.0.0/fake-jdbc-2.0.0.jar");
     var changed = FakeDriver.plain("other.jar");
@@ -271,7 +271,7 @@ public class DriverStoreTest {
 
   @Test
   void twoDownloadsOfOneVersionAtOnceBothSucceedWithOneResult() throws Exception {
-    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1", temp), Sum.SHA256, NOW);
+    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1"), Sum.SHA256, NOW);
     var started = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     var calls = new AtomicInteger();
@@ -293,7 +293,7 @@ public class DriverStoreTest {
       assertTrue(started.await(10, TimeUnit.SECONDS));
       // The first download holds its bytes; the repository changes the file, and a second
       // download finishes before the first does.
-      repository.publish(DRIVER, "1.0.0", FakeDriver.jar("2", temp), Sum.SHA256, NOW);
+      repository.publish(DRIVER, "1.0.0", FakeDriver.jar("2"), Sum.SHA256, NOW);
       store.download(DRIVER, "1.0.0", DriverStore.Progress.NONE);
       release.countDown();
       first.get(10, TimeUnit.SECONDS);
@@ -307,7 +307,7 @@ public class DriverStoreTest {
 
   @Test
   void aDeleteDuringADownloadDisturbsNeither() throws Exception {
-    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1", temp), Sum.SHA256, NOW);
+    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1"), Sum.SHA256, NOW);
     store.download(DRIVER, "1.0.0", DriverStore.Progress.NONE);
     var stored = storage.resolve("dev.hoori.fake/fake-jdbc/1.0.0/fake-jdbc-1.0.0.jar");
     Files.write(stored, FakeDriver.plain("changed"));
@@ -346,10 +346,10 @@ public class DriverStoreTest {
 
   @Test
   void aFileChangedAfterItsDownloadIsRefused() throws Exception {
-    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1", temp), Sum.SHA256, NOW);
+    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1"), Sum.SHA256, NOW);
     store.download(DRIVER, "1.0.0", DriverStore.Progress.NONE);
     var stored = storage.resolve("dev.hoori.fake/fake-jdbc/1.0.0/fake-jdbc-1.0.0.jar");
-    Files.write(stored, FakeDriver.jar("2", temp));
+    Files.write(stored, FakeDriver.jar("2"));
     assertFailure(Failure.CHECKSUM_MISMATCH, () -> store.load(DRIVER, "1.0.0"));
 
     Files.delete(stored.resolveSibling("fake-jdbc-1.0.0.jar.sha256"));
@@ -364,8 +364,8 @@ public class DriverStoreTest {
 
   @Test
   void twoVersionsLoadSideBySideAndUnseenByTheApp() throws Exception {
-    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1", temp), Sum.SHA256, NOW);
-    repository.publish(DRIVER, "2.0.0", FakeDriver.jar("2", temp), Sum.SHA1, NOW);
+    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1"), Sum.SHA256, NOW);
+    repository.publish(DRIVER, "2.0.0", FakeDriver.jar("2"), Sum.SHA1, NOW);
     store.download(DRIVER, "1.0.0", DriverStore.Progress.NONE);
     store.download(DRIVER, "2.0.0", DriverStore.Progress.NONE);
     try (var one = store.load(DRIVER, "1.0.0");
@@ -392,7 +392,7 @@ public class DriverStoreTest {
 
   @Test
   void refusesBothMissingClassesAndClassesWithoutTheDriverInterface() throws Exception {
-    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1", temp), Sum.SHA256, NOW);
+    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1"), Sum.SHA256, NOW);
     store.download(DRIVER, "1.0.0", DriverStore.Progress.NONE);
     for (var className : List.of("fake.jdbc.Missing", "java.lang.String")) {
       var wrong = new Driver(DRIVER.group(), DRIVER.artifact(), className);
@@ -417,7 +417,7 @@ public class DriverStoreTest {
   @Test
   void aVersionWhoseFolderStaysAfterItsFileWentIsGone() throws Exception {
     assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
-    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1", temp), Sum.SHA256, NOW);
+    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1"), Sum.SHA256, NOW);
     store.download(DRIVER, "1.0.0", DriverStore.Progress.NONE);
     var artifact = storage.resolve("dev.hoori.fake/fake-jdbc");
     var permissions = Files.getPosixFilePermissions(artifact);
@@ -473,7 +473,7 @@ public class DriverStoreTest {
   @Test
   void aVersionWhoseFileCannotBeDeletedStaysWholeAndUsable() throws Exception {
     assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
-    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1", temp), Sum.SHA256, NOW);
+    repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1"), Sum.SHA256, NOW);
     store.download(DRIVER, "1.0.0", DriverStore.Progress.NONE);
     var dir = storage.resolve("dev.hoori.fake/fake-jdbc/1.0.0");
     var permissions = Files.getPosixFilePermissions(dir);
@@ -644,7 +644,7 @@ public class DriverStoreTest {
   @Test
   void aDriverOfSeveralPartsIsDownloadedAndLoadedWhole() throws Exception {
     // The driver's class is in a part, so that it loads only with the parts beside it.
-    var core = FakeDriver.jar("1", temp);
+    var core = FakeDriver.jar("1");
     repository.publish(PARTED, "1.0", BYTES, Sum.SHA256, NOW);
     repository.publish(part("fake-core"), "1.0", core, Sum.SHA1, NOW);
     repository.publish(part("fake-extra"), "1.0", BYTES, Sum.SHA256, NOW);
@@ -678,7 +678,7 @@ public class DriverStoreTest {
 
   @Test
   void anOptionalPartThatTheRepositoryLacksIsLeftOut() throws Exception {
-    var core = FakeDriver.jar("1", temp);
+    var core = FakeDriver.jar("1");
     repository.publish(PARTED, "1.0", BYTES, Sum.SHA256, NOW);
     repository.publish(part("fake-core"), "1.0", core, Sum.SHA256, NOW);
     assertEquals(BYTES.length + core.length, store.size(PARTED, "1.0"));
@@ -692,7 +692,7 @@ public class DriverStoreTest {
   @Test
   void anOptionalPartLostAfterItsDownloadIsDownloadedAgain() throws Exception {
     repository.publish(PARTED, "1.0", BYTES, Sum.SHA256, NOW);
-    repository.publish(part("fake-core"), "1.0", FakeDriver.jar("1", temp), Sum.SHA256, NOW);
+    repository.publish(part("fake-core"), "1.0", FakeDriver.jar("1"), Sum.SHA256, NOW);
     repository.publish(part("fake-extra"), "1.0", BYTES, Sum.SHA256, NOW);
     store.download(PARTED, "1.0", DriverStore.Progress.NONE);
     // Its record stays: it was downloaded, and is missing now.
@@ -726,10 +726,10 @@ public class DriverStoreTest {
   @Test
   void aPartChangedAfterItsDownloadIsRefusedAndDownloadedAgain() throws Exception {
     repository.publish(PARTED, "1.0", BYTES, Sum.SHA256, NOW);
-    repository.publish(part("fake-core"), "1.0", FakeDriver.jar("1", temp), Sum.SHA256, NOW);
+    repository.publish(part("fake-core"), "1.0", FakeDriver.jar("1"), Sum.SHA256, NOW);
     store.download(PARTED, "1.0", DriverStore.Progress.NONE);
     var stored = storage.resolve("dev.hoori.fake/fake-jdbc/1.0/fake-core-1.0.jar");
-    Files.write(stored, FakeDriver.jar("2", temp));
+    Files.write(stored, FakeDriver.jar("2"));
     assertFailure(Failure.CHECKSUM_MISMATCH, () -> store.load(PARTED, "1.0"));
     Files.delete(stored);
     assertEquals(List.of(), store.downloaded(PARTED));

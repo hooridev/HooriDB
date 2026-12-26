@@ -8,11 +8,11 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.driver.DriverException;
 import dev.hoori.db.core.driver.DriverStore;
+import dev.hoori.db.core.driver.FakeDriver;
 import dev.hoori.db.core.driver.LoadedDriver;
 import dev.hoori.db.core.driver.MavenRepository;
 import dev.hoori.db.core.driver.Repository;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -38,9 +38,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.jar.JarEntry;
-import java.util.jar.JarOutputStream;
-import javax.tools.ToolProvider;
 
 /**
  * A repository in a folder that serves a made-up PostgreSQL driver as if it were Maven Central, and
@@ -59,12 +56,12 @@ final class FakeDrivers implements Repository {
   private static int jarOrFail() {
     try {
       return jar(DRIVER).length;
-    } catch (Exception e) {
+    } catch (IOException e) {
       throw new IllegalStateException(e);
     }
   }
 
-  private static final Map<Driver, byte[]> JARS = new HashMap<>(); // compiled once for all tests
+  private static final Map<Driver, byte[]> JARS = new HashMap<>();
 
   /** The size of each made-up driver, as the app writes it. */
   static final String SIZE = Fetch.size(jarOrFail());
@@ -270,92 +267,13 @@ final class FakeDrivers implements Repository {
   }
 
   /** The JAR of a class of the driver's name that is a driver and connects nowhere. */
-  static synchronized byte[] jar(Driver driver) throws Exception {
+  static synchronized byte[] jar(Driver driver) throws IOException {
     var jar = JARS.get(driver);
-    if (jar != null) {
-      return jar;
-    }
-    var name = driver.driverClass();
-    var pkg = name.substring(0, name.lastIndexOf('.'));
-    var simple = name.substring(pkg.length() + 1);
-    var entry = name.replace('.', '/');
-    var work = Files.createTempDirectory("hooridb-fake-driver-");
-    try {
-      var src = Files.createDirectories(work.resolve("src").resolve(pkg.replace('.', '/')));
-      var classes = Files.createDirectories(work.resolve("classes"));
-      var file =
-          Files.writeString(src.resolve(simple + ".java"), """
-          package %s;
-
-          import java.sql.*;
-          import java.util.Properties;
-          import java.util.logging.Logger;
-
-          public class %s implements java.sql.Driver {
-            // Its load waits while a file named hold lies beside its JAR, so that a test can
-            // hold it open.
-            static {
-              try {
-                var jar = java.nio.file.Path.of(
-                    %s.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-                while (java.nio.file.Files.exists(jar.resolveSibling("hold"))) {
-                  Thread.sleep(10);
-                }
-              } catch (Exception e) {
-                // Loaded from elsewhere, or interrupted: it goes on.
-              }
-            }
-
-            public Connection connect(String url, Properties info) {
-              return null;
-            }
-
-            public boolean acceptsURL(String url) {
-              return false;
-            }
-
-            public DriverPropertyInfo[] getPropertyInfo(String url, Properties info) {
-              return new DriverPropertyInfo[0];
-            }
-
-            public int getMajorVersion() {
-              return 42;
-            }
-
-            public int getMinorVersion() {
-              return 7;
-            }
-
-            public boolean jdbcCompliant() {
-              return false;
-            }
-
-            public Logger getParentLogger() throws SQLFeatureNotSupportedException {
-              throw new SQLFeatureNotSupportedException();
-            }
-          }
-          """.formatted(pkg, simple, simple));
-      int status = ToolProvider.getSystemJavaCompiler()
-          .run(null, null, null, "-d", classes.toString(), file.toString());
-      if (status != 0) {
-        throw new IllegalStateException("The made-up driver does not compile");
-      }
-      var bytes = new ByteArrayOutputStream();
-      try (var out = new JarOutputStream(bytes)) {
-        out.putNextEntry(new JarEntry(entry + ".class"));
-        out.write(Files.readAllBytes(classes.resolve(entry + ".class")));
-        out.closeEntry();
-      }
-      jar = bytes.toByteArray();
+    if (jar == null) {
+      jar = FakeDriver.jar(driver, OfflineDriver.class, VERSION);
       JARS.put(driver, jar);
-      return jar;
-    } finally {
-      try (var paths = Files.walk(work)) {
-        for (var path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) {
-          Files.delete(path);
-        }
-      }
     }
+    return jar;
   }
 
   /** A server that answers as it is told, and notes what each test sent it. */
