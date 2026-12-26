@@ -2644,6 +2644,7 @@ class TableTabTest {
   @Test
   void completionInDocumentFilterAndSortOffersFieldsOperatorsAndConstructors() throws Exception {
     var app = mongoOrders();
+    // Let completion finish sampling nested paths before counting calls caused by Enter.
     var fieldComplete = c.view(app, """
         press role=textbox label="Filter"
         frame
@@ -2651,11 +2652,13 @@ class TableTabTest {
         frame
         advance 1
         frame
+        await
+        frame
         """);
     var fieldOptions = ConsoleEditorTest.options(fieldComplete);
     assertEquals("customer", fieldOptions.getFirst(), fieldOptions.toString());
     int before = servers.calls.size();
-    var acceptedField = c.view(app, "key Enter\nframe\n");
+    var acceptedField = c.view(app, "key Enter\nframe\nawait\nframe\n");
     assertTrue(line(acceptedField, "#where").contains("\"{ customer\""), acceptedField);
     assertEquals(before, servers.calls.size(), "Enter took completion without querying");
 
