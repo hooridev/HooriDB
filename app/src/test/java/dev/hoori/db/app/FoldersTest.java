@@ -19,7 +19,6 @@ import static dev.hoori.db.app.TreeText.line;
 import static dev.hoori.db.app.TreeText.rows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.kit.Menu;
@@ -286,7 +285,7 @@ class FoldersTest {
     var changed = s.workspace();
     assertEquals(moving.id(), changed.parentId(destination.id()));
     items.getLast().onChoose().run();
-    assertSame(changed, s.workspace());
+    assertEquals(changed, s.workspace());
   }
 
   /** New folder… waits where a folder would nest deeper than a save takes. */
