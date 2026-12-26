@@ -7,7 +7,6 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -33,8 +32,9 @@ final class DelimitedReader implements Closeable {
   private int filled;
   private long line = 1;
   private boolean started;
-  private int width = -1; // the number of values of the first row, once it was read
-  private final ArrayDeque<Record> ahead = new ArrayDeque<>(); // rows read, not yet given
+  private List<String> empty; // the values of an empty line, or null where it is skipped
+  private Record firstRow;
+  private long leadingLine = 1;
 
   DelimitedReader(Format.Delimited format, InputStream in) {
     this.format = format;
@@ -50,57 +50,56 @@ final class DelimitedReader implements Closeable {
 
   /** The next row, or null after the last. */
   Record next() throws IOException {
-    if (!ahead.isEmpty()) {
-      return ahead.poll();
+    if (!started) {
+      started = true;
+      skipMark();
+      var row = readRow();
+      if (row == null || row.values().size() != 1) {
+        return row;
+      }
+      empty = Collections.singletonList(format.nullText().isEmpty() ? null : "");
+      if (format.header()) {
+        return row;
+      }
+      // Only the first nonempty row tells us whether the lines before it are rows too.
+      firstRow = row;
     }
-    skipMark();
-    var from = line;
-    long empty = 0;
+    if (firstRow == null) {
+      return readRow();
+    }
+    if (leadingLine < firstRow.line()) {
+      return new Record(leadingLine++, empty);
+    }
+    var row = firstRow;
+    firstRow = null;
+    return row;
+  }
+
+  private Record readRow() throws IOException {
     int c;
     while ((c = read()) == '\n' || c == '\r') {
       end(c);
-      empty++;
+      if (empty != null) {
+        return new Record(line - 1, empty);
+      }
     }
-    Record row = null;
-    if (c >= 0) {
-      unread();
-      row = row();
+    if (c < 0) {
+      return null;
     }
-    var opening = width < 0;
-    if (opening && row != null) {
-      width = row.values().size();
-    }
-    // Lines before the header are no rows.
-    if (width == 1 && !(opening && format.header())) {
-      emptyRows(from, empty);
-    }
-    if (row != null) {
-      ahead.add(row);
-    }
-    return ahead.poll();
+    unread();
+    return nonemptyRow();
   }
 
   // Past the byte order mark the text starts with, where it has one.
   private void skipMark() throws IOException {
-    if (started) {
-      return;
-    }
-    started = true;
     var first = read();
     if (first != Encoding.MARK && first >= 0) {
       unread();
     }
   }
 
-  // The empty lines from the line, each a row of one column's empty value.
-  private void emptyRows(long from, long empty) {
-    for (long i = 0; i < empty; i++) {
-      ahead.add(new Record(from + i, Collections.singletonList(value(new StringBuilder(), false))));
-    }
-  }
-
   // The row that starts here, which holds a character.
-  private Record row() throws IOException {
+  private Record nonemptyRow() throws IOException {
     var start = line;
     var values = new ArrayList<String>();
     var value = new StringBuilder();

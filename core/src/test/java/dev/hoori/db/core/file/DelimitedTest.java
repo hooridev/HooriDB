@@ -156,6 +156,23 @@ class DelimitedTest {
         read(Format.Delimited.CSV, utf8("\nname\n\nb\n")));
   }
 
+  @Test
+  void countsLeadingEmptyLinesOnlyForOneColumnWithoutAHeader() throws IOException {
+    var format = Format.Delimited.CSV.withHeader(false).withNullText("\\N");
+    var start = "\uFEFF\r\n\n";
+    assertEquals(
+        List.of(
+            new DelimitedReader.Record(1, List.of("")),
+            new DelimitedReader.Record(2, List.of("")),
+            new DelimitedReader.Record(3, List.of("a\rb")),
+            new DelimitedReader.Record(5, List.of(""))),
+        read(format, utf8(start + "\"a\rb\"\r\r\n")));
+    assertEquals(
+        List.of(new DelimitedReader.Record(3, List.of("a", "b"))),
+        read(format, utf8(start + "a,b\r\n\n")));
+    assertEquals(List.of(), read(format, utf8(start)));
+  }
+
   private static byte[] utf8(String text) {
     return text.getBytes(StandardCharsets.UTF_8);
   }
