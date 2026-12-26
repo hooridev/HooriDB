@@ -206,8 +206,21 @@ class ConsoleEditTest {
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\npress #pin\nframe\n");
     var pinnedRun = c.view(app, "press #sql\n" + RUN + SETTLE);
     assertFalse(pinnedRun.contains("role=dialog"), pinnedRun);
-    assertEquals(1, k.tab(app).pendingChanges(false));
-    assertEquals(0, k.tab(app).pendingChanges(true));
+    var tab = k.tab(app);
+    assertEquals(1, tab.pendingChanges(false));
+    assertEquals(0, tab.pendingChanges(true));
+
+    // The second result's draft needs a guard and an edit bar before it has a staged row.
+    var draft = c.view(app, "press #cell-0-1\ntype \"Draft\"\nframe\n");
+    assertTrue(draft.contains("#edit-bar"), draft);
+    assertFalse(draft.contains("#pending-changes"), draft);
+    assertTrue(tab.atStake(Guard.Scope.CHANGES));
+    assertEquals(1, tab.pendingChanges(true));
+    assertEquals(2, tab.pendingChanges(false));
+    c.run(app, "key Escape\nframe\n");
+    assertFalse(tab.atStake(Guard.Scope.CHANGES));
+    assertTrue(tab.atStake(Guard.Scope.BOTH));
+    assertEquals(0, tab.pendingChanges(true));
     assertEquals(0, servers.writeCount());
 
     // 2. Switching database asks; Cancel stays, Discard switches.
@@ -626,6 +639,10 @@ class ConsoleEditTest {
 
     c.run(app, "key Z control\nframe\n");
     assertEquals(0, k.tab(app).pendingChanges(false));
+    var redone = c.view(app, "key Y control\nframe\n");
+    assertTrue(line(redone, "#pending-changes").contains("2 changes"), redone);
+    var asked = c.view(app, "press #sql\n" + RUN + OPENED);
+    assertTrue(asked.contains("Discard 2 changes?"), asked);
     assertEquals(0, servers.writeCount());
   }
 

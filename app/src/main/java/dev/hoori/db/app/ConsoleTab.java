@@ -2923,12 +2923,21 @@ final class ConsoleTab implements ResultEdits.Host {
 
   /** Whether any result tab holds uncommitted cell edits. */
   boolean hasPendingChanges() {
-    return pendingChanges(false) > 0;
+    return hasPendingChanges(false);
   }
 
   /** Whether any unpinned result tab holds uncommitted cell edits. */
   boolean hasUnpinnedPendingChanges() {
-    return pendingChanges(true) > 0;
+    return hasPendingChanges(true);
+  }
+
+  private boolean hasPendingChanges(boolean unpinnedOnly) {
+    for (var o : outputs) {
+      if ((!unpinnedOnly || !o.pinned) && o.edits.hasPending(o)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Number of pending row edits across all (or only unpinned) result tabs. */
