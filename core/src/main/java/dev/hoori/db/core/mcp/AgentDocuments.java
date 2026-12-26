@@ -6,13 +6,10 @@ import dev.hoori.db.core.document.DocumentRun;
 import dev.hoori.db.core.document.DocumentSession;
 import dev.hoori.db.core.document.Request;
 import dev.hoori.db.core.document.Script;
-import dev.hoori.db.core.execution.Failure;
-import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.log.Purpose;
-import dev.hoori.db.core.mcp.AgentQuery.ReadStep;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Function;
+import java.util.function.Consumer;
 
 /** MongoDB shell restrictions and cursor handling shared by query and execute. */
 final class AgentDocuments {
@@ -77,13 +74,12 @@ final class AgentDocuments {
             .anyMatch(stage -> stage instanceof Document d && d.first().equals("$changeStream"));
   }
 
-  static ReadStep run(
+  // The agent builds its own grid from just the documents that fit its response.
+  static DocumentRun run(
       DocumentSession session,
       String database,
       Script.Parsed statement,
-      AgentQuery.DocumentBuilder documents,
-      Function<Portion, Failure> accept) {
-    var run = new DocumentRun(session, database, statement, _ -> {}, Purpose.AGENT);
-    return documents.read(run::next, run::close, accept);
+      Consumer<List<Document>> batches) {
+    return new DocumentRun(session, database, statement, _ -> {}, Purpose.AGENT, batches);
   }
 }

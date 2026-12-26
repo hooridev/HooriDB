@@ -213,7 +213,8 @@ public final class AgentExecute {
     }
     long started = System.nanoTime();
     var collector = new DocumentCollector();
-    var step = AgentDocuments.run(session, database, statement, collector.docs, collector::apply);
+    var run = AgentDocuments.run(session, database, statement, collector::add);
+    var step = collector.docs.read(run::next, run::close, collector::apply);
     var took = elapsed(started);
     if (step.failure() != null) {
       return new Outcome.Failed(
@@ -446,11 +447,7 @@ public final class AgentExecute {
             countReply();
             return f;
           }
-          case Result.Rows r -> {
-            sawRows = true;
-            lastReply = r.documents().size() == 1 ? r.documents().getFirst() : null;
-            docs.add(r);
-          }
+          case Result.Rows r -> add(r.documents());
           case Result.Count(var count) -> {
             sawCount = true;
             affectedRows += Math.max(0L, count);
@@ -458,6 +455,12 @@ public final class AgentExecute {
         }
       }
       return null;
+    }
+
+    private void add(List<Document> documents) {
+      sawRows = true;
+      lastReply = documents.size() == 1 ? documents.getFirst() : null;
+      docs.add(documents);
     }
 
     // A write sent as a raw command whose reply names failed documents: what it wrote stays.
