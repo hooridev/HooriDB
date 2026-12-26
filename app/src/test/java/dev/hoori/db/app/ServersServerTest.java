@@ -22,6 +22,10 @@ import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
+import dev.hoori.db.core.log.Journal;
+import dev.hoori.db.core.log.Outcome;
+import dev.hoori.db.core.log.Purpose;
+import dev.hoori.db.core.log.Sent;
 import dev.hoori.db.core.monitor.ServerSession;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.secret.Keyring;
@@ -36,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The console's seam to real servers: {@link Servers#SERVER}'s links on lanes, as a console uses
@@ -420,6 +425,35 @@ class ServersServerTest {
                 new Session.Send(sql, null, mode, lazy, ConsoleTab.KEPT, null, null),
                 new AtomicReference<>())))
         .get(20, TimeUnit.SECONDS);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aLongManualReadChecksTimeoutsOnlyOnAReadOnlyLinkAndKeepsOnlyTheRowsAskedFor(boolean readOnly)
+      throws Exception {
+    var server = TestServer.of(Provider.POSTGRESQL);
+    var link = Servers.SERVER.open(
+        server.profile().withReadOnly(readOnly),
+        TestServer.password(),
+        server.driver(),
+        Duration.ofSeconds(10));
+    try {
+      link.manual(true);
+      var sql = "SELECT n FROM generate_series(1, 10000) n";
+      var send = new Session.Send(sql, null, ConsoleTab.Mode.MANUAL, false, 203, null, null);
+      var sent = new ArrayList<Sent>();
+      var read =
+          Journal.recording(sent::add, () -> Session.start(link, send, new AtomicReference<>()));
+      assertEquals(
+          readOnly ? List.of(Purpose.STATEMENT, Purpose.SESSION) : List.of(Purpose.STATEMENT),
+          sent.stream().map(Sent::purpose).toList());
+      assertEquals(new Outcome.Rows(ConsoleTab.PORTION, true), sent.getFirst().outcome());
+      assertEquals(List.of(203L), rows(read.portion()).getLast());
+      assertEquals(List.of(9797L), read.dropped());
+      assertEquals(Transaction.OPEN, read.portion().transaction());
+    } finally {
+      link.close();
+    }
   }
 
   /**

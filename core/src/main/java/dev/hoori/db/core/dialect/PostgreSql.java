@@ -22,6 +22,8 @@ import dev.hoori.db.core.connect.TlsSocketFactory;
 import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Tls;
+import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.data.PostgreSqlRows;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.data.RowsDialect;
@@ -44,6 +46,7 @@ import dev.hoori.db.core.nullability.NullabilityDialect;
 import dev.hoori.db.core.nullability.PostgreSqlNullability;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
+import dev.hoori.db.core.sql.Reads;
 import dev.hoori.db.core.types.PostgreSqlTypes;
 import dev.hoori.db.core.types.TypesDialect;
 import java.io.IOException;
@@ -1277,6 +1280,49 @@ public final class PostgreSql implements Dialect {
     @Override
     public int fetchSize(int count) {
       return count == Integer.MAX_VALUE ? 0 : count + 1;
+    }
+
+    // PostgreSqlRows identifies these kinds by built-in OID, even where a user's type has the
+    // same name. Up to eight values of at most 20 bytes keep the row data below 1 MiB per fetch.
+    @Override
+    public void fetchForDrain(Connection connection, ResultSet rows, List<Field> fields, String sql)
+        throws SQLException {
+      if (fields.isEmpty()
+          || fields.size() > 8
+          || fields.stream().anyMatch(f -> f.kind() != Kind.INTEGER && f.kind() != Kind.BOOLEAN)
+          || !Reads.select(sql, Provider.POSTGRESQL)
+          || !withoutFetchTimeouts(connection)) {
+        return;
+      }
+      try {
+        rows.setFetchSize(4096);
+      } catch (SQLException _) {
+        // A driver that rejects the hint keeps its original fetch size.
+      }
+    }
+
+    // A larger fetch can take longer both to execute and to consume while the transaction is
+    // idle. pgjdbc reports neither setting, and both can be local to the transaction. Ask once
+    // on servers known to have both settings (the idle timeout was added in 9.6).
+    private static boolean withoutFetchTimeouts(Connection connection) throws SQLException {
+      if (connection.getMetaData().getDatabaseMajorVersion() < 10) {
+        return false;
+      }
+      var show = "SHOW statement_timeout; SHOW idle_in_transaction_session_timeout";
+      return Journal.sql(Provider.POSTGRESQL, Purpose.SESSION, show, _ -> Outcome.rows(2), () -> {
+        try (var statement = connection.createStatement()) {
+          return statement.execute(show)
+              && disabled(statement)
+              && statement.getMoreResults()
+              && disabled(statement);
+        }
+      });
+    }
+
+    private static boolean disabled(Statement statement) throws SQLException {
+      try (var setting = statement.getResultSet()) {
+        return setting.next() && "0".equals(setting.getString(1));
+      }
     }
 
     // PostgreSQL sends rows in portions only within a transaction, and otherwise sends them all at
