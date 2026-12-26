@@ -123,7 +123,8 @@ public final class Copier {
   private List<Entry> tables;
   private Stage stage = Stage.PREPARING;
   private String ending; // what failed as the run ended, as a rollback after a cancel
-  private boolean same; // whether the source and the target are on the same server and database
+  // The first source name at each path, only on the same server and database.
+  private Map<List<String>, String> sourceNames = Map.of();
   private long batchBytes = BUDGET; // at most of a batch
 
   // What is read of a table, and the names of the columns of the target its values go into.
@@ -239,7 +240,12 @@ public final class Copier {
     try {
       source.prepare();
       target.prepare();
-      same = source.identity().equals(target.identity());
+      if (source.identity().equals(target.identity())) {
+        sourceNames = HashMap.newHashMap(transfer.copies().size());
+        for (var copy : transfer.copies()) {
+          sourceNames.putIfAbsent(path(copy.from()), copy.from().name());
+        }
+      }
       var limit = target.statementLimit();
       if (limit.isPresent()) {
         // Half, as a text and bytes may take twice what they are counted as on their way.
@@ -334,19 +340,19 @@ public final class Copier {
   // Why the copy would write a table that the run reads, on the same server and database; null
   // where it does not.
   private String readWhereWritten(Transfer.Copy copy) {
-    if (!same) {
+    if (sourceNames.isEmpty()) {
       return null;
     }
-    if (path(copy.from()).equals(path(copy.to()))) {
+    var to = path(copy.to());
+    var name = sourceNames.get(to);
+    if (name == null) {
+      return null;
+    }
+    if (path(copy.from()).equals(to)) {
       return "The source and the target are the same table, which would be read as it is written.";
     }
-    for (var other : transfer.copies()) {
-      if (path(other.from()).equals(path(copy.to()))) {
-        return ofTarget(copy) + " is " + other.from().name()
-            + " of the source, which the run reads, and would change before it is read.";
-      }
-    }
-    return null;
+    return ofTarget(copy) + " is " + name
+        + " of the source, which the run reads, and would change before it is read.";
   }
 
   // Reads the definition of the table to create; why it could not be read, or null.

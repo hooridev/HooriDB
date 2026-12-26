@@ -8,6 +8,7 @@ import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.ForeignKey;
+import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Inserts;
@@ -301,8 +302,9 @@ class CopierTest {
     rows("x", 2);
     targetIdentity = sourceIdentity;
     var itself = new Copy(from("x"), from("x"), Existing.EMPTY);
+    var samePath = new Transfer(List.of(itself), Commit.TABLE, OnError.STOP, 10);
 
-    var report = run(new Transfer(List.of(itself), Commit.TABLE, OnError.STOP, 10));
+    var report = run(samePath);
 
     assertEquals(State.FAILED, report.tables().getFirst().state());
     assertTrue(report.tables().getFirst().problem().contains("the same table"));
@@ -311,6 +313,9 @@ class CopierTest {
     // Another database of the same server is another table.
     assertEquals(
         Stage.DONE, run(transfer(OnError.STOP, Commit.TABLE, 10, "x")).stage(), calls.toString());
+
+    targetIdentity = "another server";
+    assertEquals(Stage.DONE, run(samePath).stage());
   }
 
   @Test
@@ -334,6 +339,35 @@ class CopierTest {
         report.tables().getFirst().problem().contains("is y of the source, which the run reads"),
         report.toString());
     assertTrue(calls.stream().noneMatch(c -> c.startsWith("execute")), calls.toString());
+  }
+
+  @Test
+  void aConflictNamesTheFirstMatchingSourceUnlessTheCopyWouldWriteItself() {
+    targetIdentity = sourceIdentity;
+    var live = new Schema(FROM, "live", false);
+    var staging = new Schema(FROM, "staging", false);
+    var first = new Table(live, "Orders", Table.Kind.TABLE);
+    rows("Orders", 1);
+
+    var report = run(new Transfer(
+        List.of(
+            new Copy(from("x"), new Table(live, "ORDERS", Table.Kind.TABLE), Existing.EMPTY),
+            new Copy(first, new Table(staging, "Orders", Table.Kind.TABLE), Existing.STOP),
+            new Copy(new Table(live, "orders", Table.Kind.TABLE), first, Existing.EMPTY)),
+        Commit.TABLE,
+        OnError.SKIP,
+        10));
+
+    assertEquals(Stage.DONE, report.stage());
+    assertEquals(List.of(State.FAILED, State.COPIED, State.FAILED), states(report));
+    assertEquals(
+        "The target's ORDERS is Orders of the source, which the run reads, and would change"
+            + " before it is read.",
+        report.tables().getFirst().problem());
+    assertEquals(
+        "The source and the target are the same table, which would be read as it is written.",
+        report.tables().getLast().problem());
+    assertTrue(calls.stream().noneMatch(c -> c.startsWith("empty")), calls.toString());
   }
 
   @Test
