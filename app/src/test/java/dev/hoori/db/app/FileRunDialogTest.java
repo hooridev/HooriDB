@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.kit.Menu;
 import dev.hoori.db.core.connection.ConnectionProfile;
+import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.FileRun;
 import dev.hoori.db.core.execution.Result;
@@ -448,7 +449,8 @@ class FileRunDialogTest {
   @Test
   void theConnectionsAreChosenAsAQuerysTarget() throws Exception {
     var stock = INVENTORY.withName("stock");
-    var app = c.app(SHOP, stock);
+    var group = FoldersTest.folder("Test", false, stock);
+    var app = c.app(new Workspace(List.of(group, SHOP)));
     c.ready(app, SHOP, stock);
     c.run(
         app,
@@ -458,11 +460,21 @@ class FileRunDialogTest {
             + menu("shop-prod", "Server tools", CatalogTree.FILE_RUN));
     var connections = c.view(app, "press #connection\n" + OPENS);
     // Every connection of SQL, the chosen one first, and one not connected marked so.
-    var options = connections.lines().filter(l -> l.contains("role=option")).toList();
-    assertEquals(2, options.size(), connections);
-    assertTrue(options.getFirst().contains("label=\"shop-prod\""), connections);
-    assertTrue(options.getLast().contains("label=\"stock\""), connections);
-    assertTrue(connections.contains("Not connected"), connections);
+    assertEquals(List.of("shop-prod", "stock"), PaletteTest.options(connections), connections);
+    assertTrue(connections.contains("Test · Not connected"), connections);
+
+    c.run(app, "key Escape\n" + OPENS);
+    app.post(() -> {
+      app.state().renameFolder(group.id(), "Staging");
+      app.state().discard(SHOP);
+    });
+    var deleted = c.view(app, SETTLE);
+    assertTrue(deleted.contains("A deleted connection"), deleted);
+    var reopened = c.view(app, "press #connection\n" + OPENS);
+    assertEquals(List.of("A deleted connection", "stock"), PaletteTest.options(reopened), reopened);
+    assertTrue(reopened.contains("Staging · Not connected"), reopened);
+    c.run(app, "press role=option label=\"stock\"\n" + OPENS);
+    assertEquals(stock.id(), app.state().dialogs.fileRun.id);
   }
 
   @Test

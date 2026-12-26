@@ -1,6 +1,7 @@
 package dev.hoori.db.app;
 
 import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.LEGACY;
 import static dev.hoori.db.app.CatalogRig.MARIA;
 import static dev.hoori.db.app.CatalogRig.PG;
 import static dev.hoori.db.app.CatalogRig.SETTLE;
@@ -218,6 +219,29 @@ class WorkspaceQueriesTest {
             + "press #sql\nframe\nkey Enter control\n" + SHOWN);
     assertEquals(List.of("shop-prod", "inventory"), items(gone), gone);
     assertTrue(item(gone, "shop-prod").contains("Not connected"), gone);
+  }
+
+  @Test
+  void aDisconnectedLastTargetPrecedesTheConnectedGroupAndItsDivider() throws Exception {
+    var docs = ConnectionProfile.of(Provider.MONGODB).withHost("docs.example");
+    var eu = folder("EU", false, INVENTORY.withReadOnly(true), docs);
+    var app = c.app(new Workspace(List.of(folder("Test", false, eu), SHOP, LEGACY)));
+    c.ready(app, SHOP);
+    c.run(app, START + open("shop-prod") + SETTLE);
+
+    var sql = TargetChooser.items(app.state(), Workspace.Language.SQL, LEGACY.id(), _ -> {});
+    assertEquals(
+        List.of("legacy", "shop-prod", "|", "inventory"),
+        sql.stream().map(i -> i.isSeparator() ? "|" : i.label()).toList());
+    assertTrue(sql.getFirst().checked());
+    assertEquals("Not connected", sql.getFirst().shortcut());
+    assertNull(sql.get(1).shortcut());
+    assertEquals("Test / EU · Read-only · Not connected", sql.getLast().shortcut());
+
+    var shell = TargetChooser.items(app.state(), Workspace.Language.SHELL, LEGACY.id(), _ -> {});
+    assertEquals(1, shell.size());
+    assertEquals("docs.example", shell.getFirst().label());
+    assertFalse(shell.getFirst().checked());
   }
 
   @Test

@@ -444,9 +444,10 @@ final class FileRunDialog implements Guard.Guarded {
   private El choosing(State s) {
     Theme t = Theme.CURRENT.get();
     var profile = s.profile(id);
-    var ids = new ArrayList<>(TargetChooser.order(s, Workspace.Language.SQL, id));
+    boolean open = connectionBox.isOpen();
+    var ids = open ? TargetChooser.order(s, Workspace.Language.SQL, id) : new ArrayList<UUID>(1);
     if (!ids.contains(id)) {
-      ids.addFirst(id); // a deleted one, as it was chosen
+      ids.addFirst(id); // the current choice, even when closed or since deleted
     }
     boolean connected = s.catalog.connected(id);
     El chosen = row()
@@ -458,7 +459,11 @@ final class FileRunDialog implements Guard.Guarded {
             .wrapText())
         .child(button(SECONDARY, "Choose…", () -> choose(s)).key("choose"));
     El connection = ComboBox.items(
-            ids, id, x -> TargetChooser.item(s, x), connectionBox, x -> connection(s, x))
+            ids,
+            id,
+            open ? TargetChooser.comboItems(s) : _ -> TargetChooser.item(profile),
+            connectionBox,
+            x -> connection(s, x))
         .key("connection")
         .label("Connection")
         .wFull();
