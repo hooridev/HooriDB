@@ -96,6 +96,8 @@ public final class Execution implements AutoCloseable {
   // The read of a table's rows that it runs, whose reader reads them, or null for a statement's.
   private final KeyedRead keyed;
   private Statement statement;
+  // Whether to offer the driver a larger fetch once, when enough rows justify the check.
+  private boolean prefetch;
   // Whether auto-commit was turned off for this statement, to be turned on again when it is over.
   private boolean ownTransaction;
   private boolean over;
@@ -123,6 +125,18 @@ public final class Execution implements AutoCloseable {
    */
   public Execution(Connection connection, Provider provider, String sql, boolean readOnly) {
     this(connection, provider, sql, readOnly, Purpose.STATEMENT);
+  }
+
+  /**
+   * A statement whose caller will read all its rows. On a read-only connection the driver may
+   * fetch more rows at a time, without changing how many each {@link #next} returns.
+   */
+  public static Execution forDrain(
+      Connection connection, Provider provider, String sql, boolean readOnly) {
+    var execution = new Execution(connection, provider, sql, readOnly);
+    // On a writable connection a SELECT could advance a sequence further before a cancellation.
+    execution.prefetch = readOnly;
+    return execution;
   }
 
   /**
@@ -427,9 +441,15 @@ public final class Execution implements AutoCloseable {
   // where that fails, the rows read before.
   private void readRows(int count, List<Result> results) throws SQLException {
     var from = position;
+    var fields = reader.fields();
     var read = new ArrayList<List<Object>>();
     long characters = 0;
     try {
+      // Checking the session's time limit can itself take a round trip. Leave short reads alone.
+      if (prefetch && from >= 1000) {
+        prefetch = false;
+        session.fetchForDrain(connection, rows, fields, sql);
+      }
       while (ahead && read.size() < count && characters < KeyedRead.PORTION) {
         var row = reader.read(rows);
         read.add(row);
@@ -440,7 +460,7 @@ public final class Execution implements AutoCloseable {
         ahead = rows.next();
       }
     } finally {
-      results.add(new Result.Rows(reader.fields(), from, List.copyOf(read)));
+      results.add(new Result.Rows(fields, from, List.copyOf(read)));
     }
   }
 

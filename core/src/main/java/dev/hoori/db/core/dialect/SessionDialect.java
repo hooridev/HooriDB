@@ -1,10 +1,13 @@
 package dev.hoori.db.core.dialect;
 
+import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -81,6 +84,12 @@ public interface SessionDialect {
 
   /** The fetch size that has the driver read {@code count} rows at a time, or stream them. */
   int fetchSize(int count);
+
+  /** On a long read the caller reads to its end, tune the driver's fetch of this result only. */
+  default void fetchForDrain(Connection connection, ResultSet rows, List<Field> fields, String sql)
+      throws SQLException {
+    // Most drivers keep streaming as they began.
+  }
 
   /**
    * The first words of a statement that may read its rows in a transaction of its own, where the

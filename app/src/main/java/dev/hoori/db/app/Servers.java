@@ -417,11 +417,12 @@ interface Servers {
 
     /**
      * A statement to run with the values bound to its {@code ?} in order, null for NULL, as {@link
-     * Execution} runs it; with none, as {@link #run(String)}.
+     * Execution} runs it. Where the console will drain the statement, the driver may fetch more
+     * rows at a time after the first portion.
      *
      * @throws QueryException as {@link #run(String)} does, and where the server takes no values
      */
-    default Run run(String sql, List<String> values) throws QueryException {
+    default Run run(String sql, List<String> values, boolean drain) throws QueryException {
       if (!values.isEmpty()) {
         throw QueryException.of(
             QueryException.Failure.OTHER, "A server of documents takes no values to bind");
@@ -1391,7 +1392,7 @@ interface Servers {
 
     @Override
     public Run run(String sql) throws QueryException {
-      return run(sql, List.of());
+      return run(sql, Purpose.STATEMENT);
     }
 
     @Override
@@ -1401,9 +1402,12 @@ interface Servers {
     }
 
     @Override
-    public Run run(String sql, List<String> values) throws QueryException {
+    public Run run(String sql, List<String> values, boolean drain) throws QueryException {
       usable();
-      return running(new Execution(connection, provider, sql, values, readOnly, Purpose.STATEMENT));
+      return running(
+          drain && values.isEmpty()
+              ? Execution.forDrain(connection, provider, sql, readOnly)
+              : new Execution(connection, provider, sql, values, readOnly, Purpose.STATEMENT));
     }
 
     @Override

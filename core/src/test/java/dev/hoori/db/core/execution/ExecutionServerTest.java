@@ -163,6 +163,42 @@ class ExecutionServerTest {
     }
   }
 
+  // A sequence counts the rows PostgreSQL actually computed, including those still in pgjdbc.
+  @Test
+  void aLongDrainFetchesAheadOnlyWithoutTimeoutsAndKeepsThePortionSize() throws Exception {
+    var provider = Provider.POSTGRESQL;
+    try (var connection = open(provider)) {
+      execute(connection, "CREATE TEMP SEQUENCE fetched");
+      connection.setAutoCommit(false);
+      execute(
+          connection,
+          "SET TRANSACTION READ ONLY",
+          "SET LOCAL statement_timeout = 0",
+          "SET LOCAL idle_in_transaction_session_timeout = 0");
+      assertEquals(201, fetched(connection, 1));
+      assertEquals(5 * 201 + 4096, fetched(connection, 6));
+      execute(connection, "SET LOCAL statement_timeout = '1min'");
+      assertEquals(6 * 201, fetched(connection, 6));
+      execute(
+          connection,
+          "SET LOCAL statement_timeout = 0",
+          "SET LOCAL idle_in_transaction_session_timeout = '1min'");
+      assertEquals(6 * 201, fetched(connection, 6));
+      assertEquals(Transaction.OPEN, Status.of(connection, provider).transaction());
+    }
+  }
+
+  private static long fetched(Connection connection, int portions) throws SQLException {
+    execute(connection, "SELECT setval('fetched', 1, false)");
+    var sql = "SELECT nextval('fetched') FROM generate_series(1, 10000)";
+    try (var execution = Execution.forDrain(connection, Provider.POSTGRESQL, sql, true)) {
+      for (int i = 0; i < portions; i++) {
+        assertEquals(ids(i * 200 + 1, (i + 1) * 200), rows(execution.next(200).results()));
+      }
+    }
+    return selectLong(connection, "SELECT currval('fetched')");
+  }
+
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void theFirstPortionOfTenMillionRowsComesAtOnceAndClosingEarlyEndsTheQuery(Provider provider)

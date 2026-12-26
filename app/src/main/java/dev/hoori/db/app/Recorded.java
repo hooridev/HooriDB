@@ -470,8 +470,8 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
     }
 
     @Override
-    public Run run(String sql, List<String> values) throws QueryException {
-      return recorded(link.run(sql, values));
+    public Run run(String sql, List<String> values, boolean drain) throws QueryException {
+      return recorded(link.run(sql, values, drain));
     }
 
     @Override

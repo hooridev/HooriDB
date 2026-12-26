@@ -2743,7 +2743,7 @@ final class FakeServers implements Servers {
 
     // The values bound note bind <host> <values>, NULL for null, before the statement runs.
     @Override
-    public Run run(String sql, List<String> values) {
+    public Run run(String sql, List<String> values, boolean drain) {
       if (!values.isEmpty()) {
         noted("bind " + host + " "
             + String.join(", ", values.stream().map(v -> v == null ? "NULL" : v).toList()));

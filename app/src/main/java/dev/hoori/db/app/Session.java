@@ -244,7 +244,9 @@ final class Session {
       }
     }
     now = inMode(link, mode, now);
-    var run = parsed != null ? link.run(parsed) : link.run(sql, send.values());
+    var run = parsed != null
+        ? link.run(parsed)
+        : link.run(sql, send.values(), mode == ConsoleTab.Mode.MANUAL);
     held.set(run); // sent: cut short now, what it did is in doubt; and the rest as the grid scrolls
     var first = run.next(ConsoleTab.PORTION);
     if (lazy && Boolean.TRUE.equals(now.autoCommit()) && now.transaction() == Transaction.NONE) {
