@@ -13,11 +13,14 @@ import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.definition.Sql;
+import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
+import dev.hoori.db.core.log.Sent;
 import dev.hoori.db.core.query.QueryException;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -25,6 +28,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * Verifies {@link Nullability} against real PostgreSQL, MariaDB, and MySQL {@link TestServer}
@@ -68,6 +72,59 @@ class NullabilityServerTest {
         .map(TableOutcome.ColumnResult::verdict)
         .findFirst()
         .orElseThrow(() -> new AssertionError(columnName + " not in " + outcome.results()));
+  }
+
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void batchesIndexChecksAndKeepsOnlyCompletedBatchesOnFailure(Provider provider) throws Exception {
+    var database = new Database(TestServer.DATABASE, false);
+    boolean postgres = provider == Provider.POSTGRESQL;
+    Container scope = postgres ? new Schema(database, "public", false) : database;
+    var name = "indexed_" + suffix();
+    var table = provider.quote(name);
+    var quoted = provider.quote("odd\"`?");
+    try (var conn = TestServer.open(provider)) {
+      execute(
+          conn,
+          "CREATE TABLE " + table + " (a int UNIQUE, " + quoted + " int UNIQUE,"
+              + " plain_col int, c int UNIQUE, d int UNIQUE, e int UNIQUE, f int UNIQUE)");
+      try {
+        execute(conn, "INSERT INTO " + table + " VALUES (1, NULL, 3, 4, NULL, NULL, 7)");
+        var candidate =
+            Nullability.list(conn, provider, scope, Optional.of(name)).getFirst();
+        var sent = new ArrayList<Sent>();
+        var checked = Journal.recording(
+            sent::add,
+            () -> Nullability.check(
+                conn, provider, candidate, new CheckOptions(Duration.ZERO, false, 0)));
+        // One emptiness check, two index batches (four and two), then the unindexed column.
+        assertEquals(4, sent.size(), sent::toString);
+        var clean =
+            new Verdict.CouldBeNotNull(Verdict.CouldBeNotNull.Source.INDEX, OptionalLong.empty());
+        var dirty = new Verdict.HasNulls(
+            Verdict.HasNulls.Evidence.INDEX, OptionalLong.empty(), Optional.empty());
+        var scanned =
+            new Verdict.CouldBeNotNull(Verdict.CouldBeNotNull.Source.SCAN, OptionalLong.of(1));
+        assertEquals(
+            List.of(clean, dirty, scanned, clean, dirty, dirty, clean),
+            checked.results().stream().map(TableOutcome.ColumnResult::verdict).toList());
+
+        // The last column disappeared after listing. Stop at its batch, without retrying it.
+        execute(conn, "ALTER TABLE " + table + " DROP COLUMN f");
+        sent.clear();
+        var failed = Journal.recording(
+            sent::add, () -> Nullability.check(conn, provider, candidate, CheckOptions.DEFAULT));
+        // PostgreSQL sets and resets the timeout around each of the three SELECTs.
+        assertEquals(postgres ? 9 : 3, sent.size(), sent::toString);
+        var unknown = new Verdict.NotChecked(
+            Verdict.NotChecked.Reason.FAILED, failed.error().orElseThrow());
+        assertEquals(
+            List.of(clean, dirty, unknown, clean, dirty, unknown, unknown),
+            failed.results().stream().map(TableOutcome.ColumnResult::verdict).toList());
+      } finally {
+        execute(conn, "DROP TABLE " + table);
+      }
+    }
   }
 
   @Test
@@ -225,8 +282,11 @@ class NullabilityServerTest {
 
   private static void assertEmpty(Connection conn, Provider provider, List<TableCandidate> tables)
       throws QueryException {
-    var emptyOutcome =
-        Nullability.check(conn, provider, candidate(tables, "empty_tbl"), CheckOptions.DEFAULT);
+    var empty = candidate(tables, "empty_tbl");
+    var sent = new ArrayList<Sent>();
+    var emptyOutcome = Journal.recording(
+        sent::add, () -> Nullability.check(conn, provider, empty, CheckOptions.DEFAULT));
+    assertEquals(provider == Provider.POSTGRESQL ? 3 : 1, sent.size(), sent::toString);
     assertInstanceOf(Verdict.EmptyTable.class, verdict(emptyOutcome, "a"));
     assertInstanceOf(Verdict.EmptyTable.class, verdict(emptyOutcome, "b"));
   }
