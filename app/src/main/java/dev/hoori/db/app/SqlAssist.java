@@ -304,8 +304,7 @@ final class SqlAssist {
     }
     if (provider != checkedProvider
         || catalogVersion != checkedCatalog
-        || !Objects.equals(database, checkedDatabase)
-        || columnFindings.size() > 256) {
+        || !Objects.equals(database, checkedDatabase)) {
       columnFindings.clear();
     }
     checkedDatabase = database;

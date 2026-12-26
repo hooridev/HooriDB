@@ -6,6 +6,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -25,6 +26,9 @@ public final class Checks {
 
   // The longest statement whose qualified columns are checked against the catalog.
   private static final int COLUMNS_MAX_LENGTH = 2_048;
+
+  // MAX_LENGTH bounds the current statements. Limit the older revisions separately.
+  private static final int COLUMN_HISTORY_LIMIT = 256;
 
   /** Severity of a live finding. */
   public enum Level {
@@ -73,8 +77,9 @@ public final class Checks {
   /**
    * As {@link #check(String, Provider, Function)}, with {@code known} the unknown-column findings
    * of each statement's text, from its start, that an earlier check found: typing changes one
-   * statement, and only that one is checked against the catalog again. The caller empties it where
-   * the columns or the provider change.
+   * statement, and only that one is checked against the catalog again. Once the map grows past the
+   * history limit, the next column check keeps only the current statements. The caller empties it
+   * where the columns or the provider change.
    */
   public static List<Finding> check(
       String text,
@@ -91,18 +96,27 @@ public final class Checks {
       checkParens(text, pieces, findings);
     }
     var split = Statements.of(text, provider);
+    boolean checkColumns = cachedColumns != null && !hasUnclosed;
+    var current =
+        checkColumns && known.size() > COLUMN_HISTORY_LIMIT ? new HashSet<String>() : null;
     for (var stmt : split.statements()) {
       var sql = text.substring(stmt.start(), stmt.end());
       checkEveryRow(sql, stmt.start(), provider, findings);
       // shortcut: long statements go unchecked, as each qualified column parses its statement
       // again. Upgrade to one parse per statement where long ones need the check.
-      if (cachedColumns != null && !hasUnclosed && sql.length() <= COLUMNS_MAX_LENGTH) {
-        var columns =
-            known.computeIfAbsent(sql, one -> unknownColumns(one, provider, cachedColumns));
-        for (var finding : columns) {
-          findings.add(finding.shifted(stmt.start()));
-        }
+      if (!checkColumns || sql.length() > COLUMNS_MAX_LENGTH) {
+        continue;
       }
+      if (current != null) {
+        current.add(sql);
+      }
+      var columns = known.computeIfAbsent(sql, one -> unknownColumns(one, provider, cachedColumns));
+      for (var finding : columns) {
+        findings.add(finding.shifted(stmt.start()));
+      }
+    }
+    if (current != null) {
+      known.keySet().retainAll(current);
     }
     return List.copyOf(findings);
   }

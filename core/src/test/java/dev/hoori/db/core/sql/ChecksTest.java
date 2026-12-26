@@ -5,6 +5,8 @@ import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -115,6 +117,43 @@ class ChecksTest {
             "WITH orders AS (SELECT 1 AS cte_col) SELECT o.cte_col FROM orders o",
             POSTGRESQL,
             ref -> List.of("id")));
+  }
+
+  @Test
+  void editingOneOfManyStatementsReusesTheOthersAndMovesTheirFixes() {
+    var known = new HashMap<String, List<Checks.Finding>>();
+    var read = new ArrayList<String>();
+    Function<Context.Reference, List<String>> columns = ref -> {
+      read.add(ref.name());
+      return List.of("id", "total");
+    };
+    var rest = new StringBuilder();
+    for (int i = 0; i < 255; i++) {
+      rest.append("SELECT o.id FROM orders o WHERE id = ").append(i).append(";\n");
+    }
+    rest.append("SELECT o.totla FROM orders o");
+    Checks.check("SELECT i.id FROM items i;\n" + rest, POSTGRESQL, columns, known);
+    assertEquals(257, read.size());
+
+    read.clear();
+    var edited = "SELECT c.id FROM customers c;\n" + rest;
+    var found = Checks.check(edited, POSTGRESQL, columns, known);
+    assertEquals(List.of("customers"), read);
+    assertEquals(257, known.size());
+    assertEquals(Checks.check(edited, POSTGRESQL, columns), found);
+    var fix = found.getFirst().fixes().getFirst();
+    assertEquals("totla", edited.substring(fix.from(), fix.to()));
+    assertEquals("total", fix.text());
+  }
+
+  @Test
+  void boundsTheHistoryOfEditsToOneStatement() {
+    var known = new HashMap<String, List<Checks.Finding>>();
+    for (int i = 0; i < 300; i++) {
+      var text = "SELECT o.id FROM orders o WHERE id = " + i;
+      Checks.check(text, POSTGRESQL, _ -> List.of("id"), known);
+    }
+    assertTrue(known.size() <= 256);
   }
 
   @Test

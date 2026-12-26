@@ -34,6 +34,7 @@ import dev.hoori.db.core.execution.Result;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.AbstractList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -1978,6 +1979,47 @@ class ConsoleEditorTest {
     assertTrue(tree.contains("total:"), tree);
     assertTrue(tree.contains("field:"), tree);
     assertTrue(tree.contains("source:"), tree);
+  }
+
+  @Test
+  void liveChecksReuseUnchangedStatementsUntilTheColumnsAreReadAnew() throws Exception {
+    var app = console.console(SHOP);
+    console.c.run(app, TREE);
+    var tab = console.tab(app);
+    var live = app.state().catalog.live(SHOP.id());
+    var schema = new Schema(new Database("shop", false), "public", false);
+    var orders = new Node.OfTable(SHOP.id(), new Table(schema, "orders", Table.Kind.TABLE));
+    var children = ((CatalogTree.Read) live.levels.get(orders)).children();
+    var columns = new AbstractList<Node>() {
+      boolean read;
+
+      @Override
+      public Node get(int index) {
+        read = true;
+        return children.get(index);
+      }
+
+      @Override
+      public int size() {
+        return children.size();
+      }
+    };
+    live.levels.put(orders, new CatalogTree.Read(columns));
+    var sql = Language.of(Provider.POSTGRESQL);
+    var prefix = "SELECT o.total FROM orders o; SELECT ";
+    tab.text = prefix + 0;
+    tab.help.prepare(app.state(), sql, Provider.POSTGRESQL);
+    assertTrue(columns.read);
+
+    columns.read = false;
+    for (int i = 1; i < 300; i++) {
+      tab.text = prefix + i;
+      tab.help.prepare(app.state(), sql, Provider.POSTGRESQL);
+    }
+    assertFalse(columns.read);
+    live.levels.put(orders, new CatalogTree.Read(columns));
+    tab.help.prepare(app.state(), sql, Provider.POSTGRESQL);
+    assertTrue(columns.read);
   }
 
   @Test
