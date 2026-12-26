@@ -47,6 +47,8 @@ import org.testcontainers.utility.MountableFile;
 class SshTlsServerTest {
 
   private static final Duration TIMEOUT = Duration.ofSeconds(15);
+  // MongoDB retries a rejected certificate until server selection times out.
+  private static final Duration MONGO_REJECTION_TIMEOUT = Duration.ofSeconds(4);
   private static final String DB_USER = "hoori";
   private static final String MTLS_USER = "mtls";
   private static final String DB_PASS = "Db-Pass-7qX!3z";
@@ -239,7 +241,7 @@ class SshTlsServerTest {
             base.withTlsConfig(new TlsConfig(caCert.toString(), "", "")),
             Credentials.of(DB_PASS.toCharArray()),
             driver,
-            Duration.ofSeconds(4)));
+            MONGO_REJECTION_TIMEOUT));
     assertEquals(Failure.CERTIFICATE_REJECTED, noClient.failure(), noClient.getMessage());
 
     // Wrong CA rejects.
@@ -250,7 +252,7 @@ class SshTlsServerTest {
                 new TlsConfig(otherCaCert.toString(), clientCert.toString(), clientKey.toString())),
             Credentials.of(DB_PASS.toCharArray()),
             driver,
-            Duration.ofSeconds(4)));
+            MONGO_REJECTION_TIMEOUT));
     assertEquals(Failure.CERTIFICATE_REJECTED, wrongCa.failure(), wrongCa.getMessage());
 
     // Valid custom CA + PEM cert/key, encrypted PEM, and PKCS#12 all work.
@@ -342,7 +344,7 @@ class SshTlsServerTest {
             mismatchProfile,
             Credentials.of(DB_PASS.toCharArray()),
             TestServer.driver(Provider.MONGODB),
-            TIMEOUT));
+            MONGO_REJECTION_TIMEOUT));
     assertEquals(Failure.CERTIFICATE_REJECTED, mismatch.failure(), mismatch.getMessage());
   }
 
