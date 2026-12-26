@@ -2,6 +2,8 @@ package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
 import static com.rethinkj.ui.El.row;
+import static java.util.stream.Collectors.counting;
+import static java.util.stream.Collectors.groupingBy;
 
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Style;
@@ -22,7 +24,9 @@ import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Workspace;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -477,6 +481,28 @@ final class GoTo {
       return name + " (" + where + ")";
     }
     return name + " (" + (same.indexOf(profile) + 1) + ")";
+  }
+
+  /** The same labels for a whole list of profiles, without scanning the list for each one. */
+  static Map<UUID, String> labels(List<ConnectionProfile> profiles) {
+    Map<UUID, String> labels = HashMap.newHashMap(profiles.size());
+    var groups = profiles.stream().collect(groupingBy(State::name));
+    groups.forEach((name, same) -> {
+      if (same.size() == 1) {
+        labels.put(same.getFirst().id(), name);
+        return;
+      }
+      var counts = same.stream().collect(groupingBy(GoTo::server, counting()));
+      // The place is among all of this name, including those on other servers.
+      int at = 0;
+      for (var profile : same) {
+        at++;
+        var where = server(profile);
+        var suffix = counts.get(where) == 1 ? where : Integer.toString(at);
+        labels.put(profile.id(), name + " (" + suffix + ")");
+      }
+    });
+    return labels;
   }
 
   private static String server(ConnectionProfile p) {

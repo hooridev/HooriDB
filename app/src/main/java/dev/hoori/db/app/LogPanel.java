@@ -33,7 +33,6 @@ import dev.hoori.db.core.log.Purpose;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -76,12 +75,13 @@ final class LogPanel {
   private Logged chosen; // the entry whose statement shows, or null
   // The entries shown, and the changes of the log and the filter they were found from.
   private List<Logged> shown = List.of();
+  private List<UUID> loggedConnections = List.of(); // in order of first appearance
   private int seen = -1;
   private LogFilter seenFilter;
   // What the rows' text was shown in, which the find searches again where it changes.
   private ZoneId seenZone;
-  private List<ConnectionProfile> seenProfiles;
-  private Map<UUID, String> seenNames;
+  private List<ConnectionProfile> seenProfiles = List.of();
+  private Map<UUID, String> labels = Map.of();
   private Logged newest; // the last entry shown then
 
   /** Applies the open state, height and detail split kept from the last run. */
@@ -202,10 +202,7 @@ final class LogPanel {
         statement(s),
         6 * t.size().control());
     return Card.flush(
-            top,
-            Card.filters(filters(s, all)),
-            said(s, all.isEmpty()),
-            body.grow(1).minSize(0, 0))
+            top, Card.filters(filters()), said(s, all.isEmpty()), body.grow(1).minSize(0, 0))
         .key("statement-log")
         .label(TITLE)
         .minSize(0, 0);
@@ -213,44 +210,38 @@ final class LogPanel {
 
   // The entries shown, searched again where their connections' names or their zone changed.
   private List<Logged> shown(State s, StatementLog log) {
-    var entries = admitted(s, log);
+    List<ConnectionProfile> profiles =
+        log.entries().isEmpty() && filter.connection() == null ? List.of() : s.profiles;
     // Replaced, never changed in place, and also by an equal list, as a query's edit does.
-    if (s.profiles != seenProfiles) {
-      boolean differ = !s.profiles.equals(seenProfiles);
-      seenProfiles = s.profiles;
-      var names = differ ? names(s, entries) : seenNames;
-      if (!names.equals(seenNames)) {
-        seenNames = names;
+    if (profiles != seenProfiles && !profiles.equals(seenProfiles)) {
+      var next = GoTo.labels(profiles);
+      if (shown.stream()
+          .map(Logged::connection)
+          .anyMatch(id -> !connection(labels, id).equals(connection(next, id)))) {
         find.refresh(); // other connection names in the same rows
       }
+      labels = next;
     }
+    seenProfiles = profiles;
     if (!s.zone.equals(seenZone)) {
       seenZone = s.zone;
       find.refresh(); // other times in the same rows
     }
-    return entries;
-  }
-
-  // The names shown of the connections of the entries.
-  private static Map<UUID, String> names(State s, List<Logged> entries) {
-    var names = new HashMap<UUID, String>();
-    entries.stream()
-        .map(Logged::connection)
-        .distinct()
-        .forEach(id -> names.put(id, connection(s, id)));
-    return names;
+    return admitted(log);
   }
 
   // The entries the filter admits, found again where the log or the filter changed; the rows
   // follow the newest as it comes, unless another was chosen.
-  private List<Logged> admitted(State s, StatementLog log) {
-    if (log.changes() == seen && filter.equals(seenFilter)) {
+  private List<Logged> admitted(StatementLog log) {
+    if (log.changes() != seen) {
+      loggedConnections =
+          log.entries().stream().map(Logged::connection).distinct().toList();
+      seen = log.changes();
+    } else if (filter.equals(seenFilter)) {
       return shown;
     }
-    seen = log.changes();
     seenFilter = filter;
     shown = log.entries().stream().filter(filter::admits).toList();
-    seenNames = names(s, shown);
     // Other entries at the same count, as by another filter or past the kept ones, which the
     // kit's find does not notice; found here, as the rows are, before the grid is built.
     find.refresh();
@@ -279,16 +270,17 @@ final class LogPanel {
   }
 
   // The connection, the part and how it ended, each of all or one, and the search.
-  private El filters(State s, List<Logged> all) {
+  private El filters() {
     Theme t = Theme.CURRENT.get();
     float unit = t.size().control();
-    var ids = new ArrayList<>(all.stream().map(Logged::connection).distinct().toList());
+    var ids = new ArrayList<>(loggedConnections);
     // The chosen connection stays to choose while its entries have gone, as the filter holds it.
     if (filter.connection() != null && !ids.contains(filter.connection())) {
       ids.add(filter.connection());
     }
-    var names = new ArrayList<String>(List.of("All connections"));
-    ids.forEach(id -> names.add(connection(s, id)));
+    var names = new ArrayList<String>(ids.size() + 1);
+    names.add("All connections");
+    ids.forEach(id -> names.add(connection(labels, id)));
     var partNames = new ArrayList<String>(List.of("All parts"));
     PARTS.forEach(p -> partNames.add(part(p)));
     var endingNames = new ArrayList<String>(List.of("Any outcome"));
@@ -393,6 +385,7 @@ final class LogPanel {
     Theme t = Theme.CURRENT.get();
     float unit = t.size().control();
     var zone = s.zone;
+    var names = labels;
     var columns = List.of(
         new DataGrid.Column(
                 "Time",
@@ -404,7 +397,7 @@ final class LogPanel {
                 "Connection",
                 5 * unit,
                 DataGrid.DataType.TEXT,
-                row -> connection(s, entries.get(row)))
+                row -> connection(names, entries.get(row).connection()))
             .sortable(false),
         new DataGrid.Column(
                 "Part",
@@ -472,8 +465,9 @@ final class LogPanel {
         .padding(t.space().s(), t.space().m())
         .align(Style.Align.CENTER)
         .child(ConnectionColors.mark(profile == null ? null : profile.color()))
-        .child(
-            Label.label(connection(s, chosen)).key("statement-log-connection").ellipsis())
+        .child(Label.label(connection(labels, chosen.connection()))
+            .key("statement-log-connection")
+            .ellipsis())
         .child(Label.label(Label.Variant.MUTED, where).ellipsis());
     El code = CodeEditor.embedded(CodeEditor.codeEditor(
             s.app,
@@ -486,17 +480,11 @@ final class LogPanel {
     return col().grow(1).minSize(0, 0).child(head).child(code.grow(1).minSize(0, 0));
   }
 
-  private static String connection(State s, Logged entry) {
-    return connection(s, entry.connection());
-  }
-
   // Its name, told apart from another of the same name as the palette does; a deleted one by the
   // start of its id.
-  private static String connection(State s, UUID id) {
-    var profile = s.profile(id);
-    return profile == null
-        ? "Deleted connection (" + id.toString().substring(0, 8) + ")"
-        : GoTo.label(profile, s.profiles);
+  private static String connection(Map<UUID, String> labels, UUID id) {
+    var name = labels.get(id);
+    return name == null ? "Deleted connection (" + id.toString().substring(0, 8) + ")" : name;
   }
 
   /** The part of the app that sends for the purpose, as the log names it. */
