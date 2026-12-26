@@ -167,6 +167,16 @@ class WorkspaceTest {
     assertThrows(IllegalArgumentException.class, () -> TREE.move(outer, inner, Place.INTO));
   }
 
+  @Test
+  void moveTargetsIncludeTheCurrentParentButSkipTheMovingSubtree() {
+    assertEquals(
+        List.of(
+            new Workspace.MoveTarget(null, List.of(), true, true),
+            new Workspace.MoveTarget(EMPTY.id(), List.of("empty"), false, true)),
+        TREE.moveTargets(OUTER.id()));
+    assertTrue(TREE.moveTargets(UUID.randomUUID()).isEmpty());
+  }
+
   /** A change never nests folders deeper than a save takes, and one at the limit fits. */
   @Test
   void foldersNestNoDeeperThanTheLimit() {
@@ -187,6 +197,11 @@ class WorkspaceTest {
     assertTrue(shallow.canMove(two.id(), below, Place.BEFORE), "as deep as its neighbor");
     assertFalse(shallow.canMove(two.id(), below, Place.INTO));
     assertFalse(shallow.canMove(two.id(), A.id(), Place.AFTER));
+    var targets = shallow.moveTargets(two.id());
+    assertEquals(Workspace.DEPTH + 1, targets.size(), "the top and the whole chain");
+    assertTrue(targets.get(Workspace.DEPTH - 2).fits());
+    assertFalse(targets.get(Workspace.DEPTH - 1).fits());
+    assertTrue(shallow.moveTargets(A.id()).get(Workspace.DEPTH).fits());
     var lowest = deepest.id();
     var added = folder("new");
     assertThrows(IllegalArgumentException.class, () -> deep.into(lowest, added));

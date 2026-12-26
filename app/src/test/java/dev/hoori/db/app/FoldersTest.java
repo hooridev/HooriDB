@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.rethinkj.ui.kit.Menu;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
 import dev.hoori.db.core.execution.Transaction;
@@ -282,6 +283,36 @@ class FoldersTest {
     assertEquals(before, rows(back), "before the folder again");
     assertTrue(line(back, "#connected").contains("1 connected"), back);
     assertEquals(2, app.state().tabs.main().active().tabs().size(), back);
+  }
+
+  @Test
+  void moveToListsFolderPathsInOrderAndRechecksTheChoice() throws Exception {
+    var moving = folder("Reports", true, folder("Weekly", false));
+    var team = folder("Team", true, moving);
+    var destination = folder("Team", false);
+    var archive = folder("Archive", false, destination);
+    var app = c.app(new Workspace(List.of(team, SHOP, archive)));
+    c.run(app, START);
+    var s = app.state();
+    var source = Node.of(moving);
+    var items = s.catalog.items(s, source).stream()
+        .filter(item -> "Move to".equals(item.label()))
+        .findFirst()
+        .orElseThrow()
+        .submenu();
+    assertEquals(
+        List.of("Top level", "Team", "Archive", "Archive / Team"),
+        items.stream().map(Menu.Item::label).toList());
+    assertTrue(items.getFirst().isEnabled());
+    assertTrue(items.get(1).checked());
+    assertFalse(items.get(1).isEnabled());
+
+    // The destination has become a descendant since the menu opened.
+    s.move(Node.of(destination), source, Workspace.Place.INTO);
+    var changed = s.workspace();
+    assertEquals(moving.id(), changed.parentId(destination.id()));
+    items.getLast().onChoose().run();
+    assertEquals(changed, s.workspace());
   }
 
   /** New folder… waits where a folder would nest deeper than a save takes. */
