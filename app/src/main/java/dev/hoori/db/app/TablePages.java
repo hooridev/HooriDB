@@ -194,6 +194,30 @@ final class TablePages {
     }
   }
 
+  /** Only the rows receiving cells can lose their last edit. Keep their base positions across set. */
+  void stageCells(List<DataGrid.CellValue> cells, GridChanges changes) {
+    int[] touched = new int[cells.size()];
+    int n = 0;
+    for (var cell : cells) {
+      int row = ResultEdits.position(changes, cell.row());
+      if (row >= 0 && (n == 0 || touched[n - 1] != row)) {
+        beforeStage(row, changes);
+        touched[n++] = row;
+      }
+    }
+    changes.set(cells);
+    boolean keepHistory = keepHistory(changes);
+    for (int i = 0; i < n; i++) {
+      int row = touched[i];
+      if (unchanged(row, changes)) {
+        var original = originals.remove(row);
+        if (keepHistory && original != null) {
+          undone.put(row, original);
+        }
+      }
+    }
+  }
+
   void afterChange(GridChanges changes) {
     if (changes == null) {
       clearEdits();
@@ -204,21 +228,30 @@ final class TablePages {
         keepRow((int) gc.key());
       }
     }
-    boolean keepHistory = changes.canUndo() || changes.canRedo();
+    boolean keepHistory = keepHistory(changes);
     var it = originals.entrySet().iterator();
     while (it.hasNext()) {
       var entry = it.next();
-      int gridRow = changes.rowOf(entry.getKey());
-      if (gridRow < 0 || changes.rowStatus(gridRow) == DataGrid.Status.UNCHANGED) {
+      if (unchanged(entry.getKey(), changes)) {
         if (keepHistory) {
           undone.put(entry.getKey(), entry.getValue());
         }
         it.remove();
       }
     }
-    if (!keepHistory) {
-      undone.clear();
+  }
+
+  private static boolean unchanged(int row, GridChanges changes) {
+    int gridRow = changes.rowOf(row);
+    return gridRow < 0 || changes.rowStatus(gridRow) == DataGrid.Status.UNCHANGED;
+  }
+
+  private boolean keepHistory(GridChanges changes) {
+    if (changes.canUndo() || changes.canRedo()) {
+      return true;
     }
+    undone.clear();
+    return false;
   }
 
   void clearEdits() {

@@ -182,14 +182,7 @@ final class GridInput {
     var edits = target.edits();
     if (!valid.isEmpty()) {
       edits.clearNotes();
-      for (var cell : valid) {
-        int position = ResultEdits.position(edits.changes, cell.row());
-        if (position >= 0) {
-          target.beforeStage(position);
-        }
-      }
-      edits.changes.set(valid);
-      target.afterChange();
+      target.stageCells(valid);
     }
     edits.pasteRefused = leftOut;
   }

@@ -2485,6 +2485,11 @@ final class TableTab implements ResultEdits.Host, ResultEdits.Target {
   }
 
   @Override
+  public void stageCells(List<DataGrid.CellValue> cells) {
+    pages.stageCells(cells, edits.changes);
+  }
+
+  @Override
   public void beforeStage(int row) {
     pages.beforeStage(row, edits.changes);
   }

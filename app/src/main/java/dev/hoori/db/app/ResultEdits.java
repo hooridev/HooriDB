@@ -149,12 +149,17 @@ final class ResultEdits {
       return GridInput.rejectUnloadedKey(app, this, key);
     }
 
-    /** Called before staging an edit or delete on base {@code position}, to keep its original row. */
+    /** Stage validated cells as one undo step. A table also keeps the rows they were read from. */
+    default void stageCells(List<DataGrid.CellValue> cells) {
+      edits().changes.set(cells);
+    }
+
+    /** Called before staging a delete on base {@code position}, to keep its original row. */
     default void beforeStage(int position) {
       // A console result keeps every loaded row. Only a paged table needs to pin the original.
     }
 
-    /** Called after staging, reverting, or undo/redo changed staged state. */
+    /** Called after a row operation, revert, undo or redo, which may affect any staged row. */
     default void afterChange() {
       // Only a paged grid has to keep originals in sync with undo and redo.
     }
