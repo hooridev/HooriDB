@@ -84,27 +84,33 @@ final class SqliteCatalog implements EmbeddedSql.Catalog {
 
   @Override
   public String foreignKeys() {
-    return keys("", "(t.schema=? AND t.name=?) OR (t.schema=? AND p.name=?)");
+    // Any table can reference this one. Read the parent names once and use CROSS JOIN to
+    // keep the foreign key before the lookup, so SQLite can index both schema and name.
+    return "WITH parent_names AS MATERIALIZED (SELECT schema,name FROM pragma_table_list) "
+        + keys(
+            "",
+            "CROSS JOIN parent_names",
+            "(t.schema=? AND t.name=?) OR (t.schema=? AND p.name=?)");
   }
 
   @Override
   public String outgoingKeysOf(int tables) {
-    return keys(PREFIX, named(tables));
+    return keys(PREFIX, "JOIN pragma_table_list", named(tables));
   }
 
   // SQLite numbers constraints instead of returning names. REFERENCES parent without a
   // column list refers to its primary key in key order.
-  private static String keys(String prefix, String filter) {
+  private static String keys(String prefix, String parentJoin, String filter) {
     return """
         SELECT %s'fk_' || t.name || '_' || f.id, t.schema, t.name, p.schema, p.name,
           f."from", c.name, f.on_update, f.on_delete, 0
         FROM pragma_table_list AS t
         CROSS JOIN pragma_foreign_key_list(t.name,t.schema) AS f
-        JOIN pragma_table_list AS p ON p.schema=t.schema AND p.name=f."table" COLLATE NOCASE
+        %s AS p ON p.schema=t.schema AND p.name=f."table" COLLATE NOCASE
         CROSS JOIN pragma_table_xinfo(p.name,p.schema) AS c
         WHERE (%s) AND t.type='table'
           AND (c.name=f."to" COLLATE NOCASE OR (f."to" IS NULL AND c.pk=f.seq+1))
-        ORDER BY t.name,f.id,f.seq""".formatted(prefix, filter);
+        ORDER BY t.name,f.id,f.seq""".formatted(prefix, parentJoin, filter);
   }
 
   @Override

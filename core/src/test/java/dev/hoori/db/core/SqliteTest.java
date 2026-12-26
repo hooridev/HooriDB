@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.hoori.db.core.catalog.Catalog;
 import dev.hoori.db.core.catalog.Database;
+import dev.hoori.db.core.catalog.ForeignKey;
+import dev.hoori.db.core.catalog.ForeignKey.Rule;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connect.Connector;
@@ -188,6 +190,42 @@ class SqliteTest {
       execute(c, "INSERT INTO parent VALUES(1,'x')");
       execute(c, "ROLLBACK");
       assertEquals(0, Rows.count(c, SQLITE, parent));
+    }
+  }
+
+  @Test
+  void foreignKeysResolveParentNamesInMainOnEachRead() throws Exception {
+    try (var c = open(file())) {
+      execute(
+          c,
+          "CREATE TABLE [Parent Table]([Key Id] INTEGER PRIMARY KEY, up REFERENCES [parent table])");
+      execute(
+          c,
+          "CREATE TABLE child(ref REFERENCES [PARENT TABLE]([key id]) ON UPDATE CASCADE ON DELETE SET NULL)");
+      execute(c, "CREATE TEMP TABLE [Parent Table]([Key Id] INTEGER PRIMARY KEY)");
+      var parent = new Table(MAIN, "Parent Table", Table.Kind.TABLE);
+      var child = new Table(MAIN, "child", Table.Kind.TABLE);
+      var self = new ForeignKey(
+          "fk_Parent Table_0",
+          parent,
+          List.of("up"),
+          parent,
+          List.of("Key Id"),
+          Rule.NO_ACTION,
+          Rule.NO_ACTION);
+      var incoming = new ForeignKey(
+          "fk_child_0",
+          child,
+          List.of("ref"),
+          parent,
+          List.of("Key Id"),
+          Rule.CASCADE,
+          Rule.SET_NULL);
+      assertEquals(List.of(self, incoming), Catalog.foreignKeys(c, SQLITE, parent));
+      assertEquals(List.of(incoming), Catalog.foreignKeys(c, SQLITE, child));
+
+      execute(c, "DROP TABLE main.[Parent Table]");
+      assertEquals(List.of(), Catalog.foreignKeys(c, SQLITE, child));
     }
   }
 
