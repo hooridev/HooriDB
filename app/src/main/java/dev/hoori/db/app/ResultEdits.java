@@ -220,6 +220,10 @@ final class ResultEdits {
   String database; // the database then, whose write lane writes them
   final Button.Confirm revertConfirm = new Button.Confirm();
 
+  private GridChanges countedChanges;
+  private int countedRevision;
+  private int countedRows;
+
   /**
    * The DML Preview dialog shown before committing changes: the statements formatted in the
    * dialect's colors, the core {@link Changes} to write, and the mapping back to the grid's rows.
@@ -284,8 +288,19 @@ final class ResultEdits {
     if (changes == null) {
       return 0;
     }
-    int n = changes.count();
+    int n = stagedCount();
     return n == 0 && hasOpenEdit(t) ? 1 : n;
+  }
+
+  /** Counting walks all edited rows. An open draft can change between grid revisions. */
+  private int stagedCount() {
+    int revision = changes.revision();
+    if (changes != countedChanges || revision != countedRevision) {
+      countedRows = changes.count();
+      countedChanges = changes;
+      countedRevision = revision;
+    }
+    return countedRows;
   }
 
   boolean hasOpenEdit(Target t) {
@@ -311,6 +326,7 @@ final class ResultEdits {
     t.selection().cancelEdit();
     if (changes != null) {
       changes.clear();
+      countedChanges = null; // A table refresh drops this grid.
     }
     t.onCleared();
     clearNotes();
@@ -858,7 +874,7 @@ final class ResultEdits {
    * an open cell editor's text too, as a status line has no room for them beside its texts.
    */
   boolean barShown(Target t) {
-    return pendingCount(t) > 0 || writing != null;
+    return writing != null || hasPending(t);
   }
 
   /** Adds the edit actions to {@code content} on their line, above its footer. */
@@ -921,7 +937,7 @@ final class ResultEdits {
   private static void editActions(
       State s, Host host, Target target, List<El> actions, boolean current) {
     var edits = target.edits();
-    int count = edits.changes.count();
+    int count = edits.stagedCount();
     if (count > 0) {
       actions.add(Badge.badge(
               count == 1 ? "1 change" : count + " changes",
