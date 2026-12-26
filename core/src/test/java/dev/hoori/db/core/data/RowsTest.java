@@ -2,6 +2,7 @@ package dev.hoori.db.core.data;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import dev.hoori.db.core.catalog.Column;
@@ -96,6 +97,18 @@ class RowsTest {
     assertEquals(new Binary(new byte[] {1, 2}, 5).hashCode(), binary.hashCode());
     assertNotEquals(new Binary(new byte[] {1, 2}, 2), binary);
     assertEquals(true, binary.cut());
+  }
+
+  @Test
+  void aBinaryPreviewOnlyShortensWholeValuesBeyondTheLimit() {
+    var prefix = new byte[Rows.LIMIT];
+    prefix[Rows.LIMIT - 1] = 42;
+    var exact = new Binary(prefix, prefix.length);
+    assertSame(exact, Rows.shown(exact));
+    var bytes = Arrays.copyOf(prefix, Rows.LIMIT + 1);
+    assertEquals(new Binary(prefix, bytes.length), Rows.shown(new Binary(bytes, bytes.length)));
+    var cut = new Binary(bytes, bytes.length + 1L);
+    assertSame(cut, Rows.shown(cut));
   }
 
   @Test

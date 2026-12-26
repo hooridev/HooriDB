@@ -14,6 +14,7 @@ import dev.hoori.db.core.data.Binary;
 import dev.hoori.db.core.data.Changes;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Inserts;
+import dev.hoori.db.core.data.KeyedRead;
 import dev.hoori.db.core.data.Keys;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.execution.Execution;
@@ -29,6 +30,7 @@ import dev.hoori.db.core.sql.Layout;
 import dev.hoori.db.core.sql.Parameters;
 import dev.hoori.db.core.sql.Statements;
 import dev.hoori.db.core.types.Types;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -138,6 +140,31 @@ class SqliteTest {
       assertEquals("a'b", result.rows().getFirst().get(1));
       assertEquals("new", result.rows().getLast().get(1));
       assertInstanceOf(Failure.class, run(c, "DELETE FROM items"));
+    }
+  }
+
+  @Test
+  void pagesAndStatementsPreviewBlobsButKeyedReadsKeepThemWhole() throws Exception {
+    try (var c = open(file())) {
+      execute(c, "CREATE TABLE items(id INTEGER PRIMARY KEY, data TEXT)");
+      var text = "a".repeat(Rows.LIMIT) + "b";
+      execute(c, "INSERT INTO items(data) VALUES ('" + text + "')");
+      execute(c, "INSERT INTO items(data) SELECT CAST(data AS BLOB) FROM items");
+      var table = Catalog.tables(c, SQLITE, MAIN).getFirst();
+      var columns = Catalog.columns(c, SQLITE, table);
+      var blob = new Binary(text.getBytes(StandardCharsets.UTF_8), text.length());
+      var preview = blob.prefix(Rows.LIMIT);
+      assertEquals(
+          List.of(List.of(1L, Rows.shown(text)), List.of(2L, preview)),
+          Rows.read(c, SQLITE, table, columns, 0, 2).rows());
+      var result = assertInstanceOf(Result.Rows.class, run(c, READ + " ORDER BY id"));
+      assertEquals(List.of(List.of(1L, text), List.of(2L, preview)), result.rows());
+      var keyed = KeyedRead.of(c, SQLITE, table, columns, List.of(0));
+      try (var execution = new Execution(c, SQLITE, keyed)) {
+        var whole =
+            assertInstanceOf(Result.Rows.class, execution.next(50).results().getFirst());
+        assertEquals(List.of(List.of(1L, text), List.of(2L, blob)), whole.rows());
+      }
     }
   }
 
