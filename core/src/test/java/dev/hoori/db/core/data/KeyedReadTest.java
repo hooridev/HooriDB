@@ -32,6 +32,8 @@ class KeyedReadTest {
 
   @Test
   void numbersGoByTheirValueWhateverTheirType() {
+    assertTrue(KeyedRead.compare(Long.MIN_VALUE, Long.MAX_VALUE) < 0);
+    assertTrue(KeyedRead.compare(Long.MAX_VALUE, Long.MAX_VALUE - 1) > 0);
     assertEquals(0, KeyedRead.compare(new BigDecimal("1.0"), new BigDecimal("1.00")));
     assertEquals(0, KeyedRead.compare(1L, new BigDecimal("1.000")));
     assertEquals(0, KeyedRead.compare(0.5f, new BigDecimal("0.5")));

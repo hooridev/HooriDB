@@ -90,6 +90,40 @@ class MergeTest {
         assertThrows(CompareException.class, equal::next).getMessage());
   }
 
+  @Test
+  void aChangeOfTheFirstKeyColumnStillKeepsTheSecondForTheNextPortion() throws Exception {
+    var columns = List.of(
+        new Column(SOURCE, "id", "int", false, 1), new Column(SOURCE, "v", "numeric", false, 2));
+    var found = Pairing.of(SOURCE, columns, List.of(), SOURCE, columns, List.of());
+    var rows = List.of(row(1L, "9"), row(2L, "1"), row(2L, "2"), row(3L, "1"), row(3L, "1.00"));
+    var merge = Merge.of(((Pairing.Paired) found).pairing(), cursor(2, rows), cursor(3, rows));
+    assertEquals(
+        "The key (id, v) is not unique in the source: rows 4 and 5 have the same values of it, so"
+            + " the rows cannot be paired.",
+        assertThrows(CompareException.class, merge::next).getMessage());
+  }
+
+  @Test
+  void aRowPairedByItsKeyTellsAllChangedCellsInSourceOrder() throws Exception {
+    var columns = List.of(
+        new Column(SOURCE, "id", "int", false, 1),
+        new Column(SOURCE, "v", "numeric", true, 0),
+        new Column(SOURCE, "name", "text", true, 0));
+    var found = Pairing.of(SOURCE, columns, List.of(), SOURCE, columns.reversed(), List.of());
+    var fields = List.of(FIELDS.getFirst(), FIELDS.getLast(), new Field("name", "text", Kind.TEXT));
+    var mine = Arrays.<Object>asList(1L, null, "one");
+    var theirs = Arrays.<Object>asList(null, BigDecimal.ONE, 1L);
+    var merge = Merge.of(
+        ((Pairing.Paired) found).pairing(),
+        cursor(fields, 1, List.of(mine)),
+        cursor(fields.reversed(), 1, List.of(theirs)));
+    assertEquals(
+        new Difference.Different(
+            mine, theirs, List.of(new Pairing.Pair(1, 1), new Pairing.Pair(2, 0))),
+        merge.next());
+    assertEquals(null, merge.next());
+  }
+
   private static Merge merge(Cursor source, Cursor target) throws Exception {
     var pairing = Pairing.of(
         SOURCE,
@@ -105,6 +139,10 @@ class MergeTest {
 
   // The rows, at most so many a portion.
   private static Cursor cursor(int portion, List<List<Object>> all) {
+    return cursor(FIELDS, portion, all);
+  }
+
+  private static Cursor cursor(List<Field> fields, int portion, List<List<Object>> all) {
     return new Cursor() {
       private int at;
 
@@ -112,7 +150,7 @@ class MergeTest {
       public Result.Rows next() {
         var next = all.subList(at, Math.min(all.size(), at + portion));
         at += next.size();
-        return new Result.Rows(FIELDS, at - next.size(), next);
+        return new Result.Rows(fields, at - next.size(), next);
       }
     };
   }

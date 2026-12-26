@@ -23,6 +23,7 @@ public final class Merge {
   private final Side source;
   private final Side target;
   private final Pairing pairing; // as the fields of both reads say
+  private final Pairing.Pair[] nonKey; // the key already compared equal when pairing the rows
   private long onlyInSource;
   private long onlyInTarget;
   private long different;
@@ -32,6 +33,9 @@ public final class Merge {
     this.pairing = pairing;
     this.source = source;
     this.target = target;
+    nonKey = pairing.columns().stream()
+        .filter(pair -> !pairing.key().contains(pair))
+        .toArray(Pairing.Pair[]::new);
   }
 
   /**
@@ -90,13 +94,16 @@ public final class Merge {
   // The rows of one key: where a compared column's values differ, their difference, else null,
   // counted as equal.
   private Difference.Different paired(List<Object> mine, List<Object> theirs) {
-    var cells = new ArrayList<Pairing.Pair>();
-    for (var pair : pairing.columns()) {
+    List<Pairing.Pair> cells = null;
+    for (var pair : nonKey) {
       if (!same(mine.get(pair.source()), theirs.get(pair.target()))) {
+        if (cells == null) {
+          cells = new ArrayList<>();
+        }
         cells.add(pair);
       }
     }
-    if (cells.isEmpty()) {
+    if (cells == null) {
       equal++;
       return null;
     }
@@ -129,7 +136,9 @@ public final class Merge {
 
   // The order of the two rows' keys.
   private int compare(List<Object> mine, List<Object> theirs) {
-    for (var pair : pairing.key()) {
+    var key = pairing.key();
+    for (int i = 0; i < key.size(); i++) {
+      var pair = key.get(i);
       int by = KeyedRead.compare(mine.get(pair.source()), theirs.get(pair.target()));
       if (by != 0) {
         return by;
@@ -153,11 +162,11 @@ public final class Merge {
     private final Cursor cursor;
     private final List<Integer> key;
     private final List<String> names; // the key's columns
+    private final Object[] last; // just the key, so a row is not kept across portions
     private List<Field> fields = List.of();
     private List<List<Object>> rows = List.of();
     private int at;
     private boolean over;
-    private List<Object> last; // the key of the row taken last, or null
     private long read;
 
     Side(String name, Cursor cursor, List<Integer> key, List<String> names) {
@@ -165,6 +174,7 @@ public final class Merge {
       this.cursor = cursor;
       this.key = key;
       this.names = names;
+      last = new Object[key.size()];
     }
 
     // The row it is on, or null at the end.
@@ -182,8 +192,7 @@ public final class Merge {
     // Takes the row it is on, whose key must come after the last one's.
     List<Object> take() throws CompareException {
       var row = rows.get(at++);
-      var keyed = key.stream().map(row::get).toList();
-      int by = last == null ? -1 : order(last, keyed);
+      int by = remember(row);
       if (by == 0) {
         throw new CompareException("The key (" + String.join(", ", names) + ") is not unique in"
             + " the " + name + ": rows " + read + " and " + (read + 1) + " have the same values"
@@ -194,19 +203,21 @@ public final class Merge {
             + " the key at row " + (read + 1) + ", as its server orders a value of the key in"
             + " another way, so the rows cannot be paired.");
       }
-      last = keyed;
       read++;
       return row;
     }
 
-    private static int order(List<Object> a, List<Object> b) {
-      for (int i = 0; i < a.size(); i++) {
-        int by = KeyedRead.compare(a.get(i), b.get(i));
-        if (by != 0) {
-          return by;
+    // Compare up to the first unequal value, but keep the whole key for the next row.
+    private int remember(List<Object> row) {
+      int by = read == 0 ? -1 : 0;
+      for (int i = 0; i < last.length; i++) {
+        var value = row.get(key.get(i));
+        if (by == 0) {
+          by = KeyedRead.compare(last[i], value);
         }
+        last[i] = value;
       }
-      return 0;
+      return by;
     }
   }
 }
