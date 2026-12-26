@@ -19,6 +19,8 @@ import static dev.hoori.db.app.TreeText.line;
 import static dev.hoori.db.app.TreeText.rows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.connection.Workspace;
@@ -195,6 +197,31 @@ class FoldersTest {
     assertEquals(List.of("shop-prod", "team", "  inventory"), rows(c.tree("again")));
     c.run(c.restarted(), START + "snap closed\n");
     assertEquals(List.of("shop-prod", "team"), rows(c.tree("closed")));
+  }
+
+  @Test
+  void connectionsByIdFollowTheWorkspaceEvenInClosedFolders() throws Exception {
+    var team = folder("team", false, INVENTORY);
+    var app = c.app(new Workspace(List.of(SHOP, team, LEGACY)));
+    var s = app.state();
+    assertNull(s.profile(null));
+    c.run(app, START);
+    assertNull(s.profile(team.id()));
+    assertEquals(List.of(SHOP, INVENTORY, LEGACY), s.profiles);
+    assertSame(s.profiles.get(1), s.profile(INVENTORY.id()));
+
+    var renamed = INVENTORY.withName(SHOP.name());
+    s.put(renamed);
+    assertSame(renamed, s.profile(INVENTORY.id()));
+    assertEquals(List.of(SHOP, renamed, LEGACY), s.profiles);
+    s.move(
+        new Node.Connection(LEGACY.id()), new Node.Connection(SHOP.id()), Workspace.Place.BEFORE);
+    assertEquals(List.of(LEGACY, SHOP, renamed), s.profiles);
+    s.discard(renamed);
+    assertNull(s.profile(INVENTORY.id()));
+    assertEquals(SHOP, s.profile(SHOP.id()));
+    assertEquals(List.of(LEGACY, SHOP), s.profiles);
+    c.run(app, SETTLE);
   }
 
   /**

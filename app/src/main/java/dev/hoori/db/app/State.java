@@ -39,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -113,6 +114,8 @@ final class State {
   private Workspace workspace = Workspace.EMPTY; // what is saved: the connections in folders
   // The workspace's connections from the top down, in the order shown; set with it in change().
   List<ConnectionProfile> profiles = List.of();
+  // The same connections by id, so searching the tree need not scan the list for each label.
+  private Map<UUID, ConnectionProfile> profilesById = Map.of();
   // Its folders by id, for the tree, which asks for them at every frame; set with it too.
   private Map<UUID, Workspace.Folder> folders = Map.of();
   // Its queries by id, for the tree and open query tabs; set with it too.
@@ -2477,12 +2480,14 @@ final class State {
 
   // The one place that sets the workspace, and with it the connections shown.
   private void change(Workspace changed) {
-    workspace = changed;
-    profiles = changed.connections();
+    var connections = new LinkedHashMap<UUID, ConnectionProfile>();
     var foldersById = new HashMap<UUID, Workspace.Folder>();
     var queriesById = new HashMap<UUID, Workspace.Query>();
     var diagramsById = new HashMap<UUID, Workspace.Diagram>();
-    index(changed.entries(), foldersById, queriesById, diagramsById);
+    index(changed.entries(), connections, foldersById, queriesById, diagramsById);
+    workspace = changed;
+    profiles = List.copyOf(connections.values());
+    profilesById = connections;
     folders = foldersById;
     queries = queriesById;
     diagrams = diagramsById;
@@ -2490,6 +2495,7 @@ final class State {
 
   private static void index(
       List<Workspace.Entry> entries,
+      Map<UUID, ConnectionProfile> connections,
       Map<UUID, Workspace.Folder> foldersById,
       Map<UUID, Workspace.Query> queriesById,
       Map<UUID, Workspace.Diagram> diagramsById) {
@@ -2497,29 +2503,17 @@ final class State {
       switch (entry) {
         case Workspace.Folder f -> {
           foldersById.put(f.id(), f);
-          index(f.entries(), foldersById, queriesById, diagramsById);
+          index(f.entries(), connections, foldersById, queriesById, diagramsById);
         }
         case Workspace.Query q -> queriesById.put(q.id(), q);
         case Workspace.Diagram d -> diagramsById.put(d.id(), d);
-        case ConnectionProfile _ -> {
-          // a connection is found by its own list, profiles
-        }
+        case ConnectionProfile p -> connections.put(p.id(), p);
       }
     }
   }
 
   ConnectionProfile profile(UUID id) {
-    int at = indexOf(id);
-    return at < 0 ? null : profiles.get(at);
-  }
-
-  private int indexOf(UUID id) {
-    for (int i = 0; i < profiles.size(); i++) {
-      if (profiles.get(i).id().equals(id)) {
-        return i;
-      }
-    }
-    return -1;
+    return id == null ? null : profilesById.get(id);
   }
 
   /** What a connection is called in the list: its name, or its host while it has none. */

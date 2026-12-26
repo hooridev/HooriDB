@@ -35,7 +35,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -314,7 +313,7 @@ class StatementLogTest {
         frame
         """);
     assertTrue(line(namedTree, "#count").contains("\"1 of 1\""), namedTree);
-    app.post(() -> app.state().profiles = List.of(SHOP.withName("billing")));
+    app.post(() -> app.state().put(SHOP.withName("billing")));
     var renamedTree = c.view(app, "await\nframe\nframe\n");
     assertTrue(line(renamedTree, "#count").contains("\"No results\""), renamedTree);
   }
