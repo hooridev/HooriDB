@@ -5,9 +5,12 @@ import com.rethinkj.ui.kit.Menu;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Workspace;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * The items of the menu at the caret that asks which connection a workspace query runs on: the
@@ -23,84 +26,106 @@ final class TargetChooser {
 
   static List<Menu.Item> items(
       State s, Workspace.Language language, UUID last, Consumer<UUID> choose) {
-    var items = new ArrayList<Menu.Item>();
-    var choices = choices(s, language, last);
-    for (var choice : choices) {
-      if (choice.after() && !items.isEmpty()) {
+    var groups = groups(s, language, last);
+    if (groups.ids().isEmpty()) {
+      return List.of();
+    }
+    var targets = targets(s);
+    var items = new ArrayList<Menu.Item>(groups.ids().size() + 1);
+    for (var id : groups.ids()) {
+      if (!items.isEmpty() && items.size() == groups.divider()) {
         items.add(Menu.separator());
       }
-      var id = choice.profile().id();
-      var item = Menu.item(State.name(choice.profile()), () -> choose.accept(id))
-          .leading(() -> ConnectionColors.mark(choice.profile().color()))
-          .checked(id.equals(last));
-      items.add(choice.detail().isEmpty() ? item : item.shortcut(choice.detail()));
+      var target = targets.get(id);
+      var color = target.profile().color();
+      items.add(Menu.item(State.name(target.profile()), () -> choose.accept(id))
+          .leading(() -> ConnectionColors.mark(color))
+          .checked(id.equals(last))
+          .shortcut(target.detail(s)));
     }
     return items;
   }
 
-  /**
-   * The items of a combo box of the connections, in the order and with the marks of {@link
-   * #items}, the one given first: as Run SQL file chooses where a file runs.
-   */
-  static ComboBox.Item item(State s, UUID id) {
-    var profile = s.profile(id);
+  /** The name and color the closed Run SQL file combo box shows. */
+  static ComboBox.Item item(ConnectionProfile profile) {
     if (profile == null) {
       return ComboBox.item("A deleted connection");
     }
-    var item =
-        ComboBox.item(State.name(profile)).leading(() -> ConnectionColors.mark(profile.color()));
-    var detail = detail(s, profile, s.catalog.connected(id));
-    return detail.isEmpty() ? item : item.detail(detail);
+    var color = profile.color();
+    return ComboBox.item(State.name(profile)).leading(() -> ConnectionColors.mark(color));
+  }
+
+  /** While open, the combo box shows the same details as the menu. */
+  static Function<UUID, ComboBox.Item> comboItems(State s) {
+    var targets = targets(s);
+    return id -> {
+      var target = targets.get(id);
+      return target == null ? item(null) : item(target.profile()).detail(target.detail(s));
+    };
   }
 
   /** The connections of the language in the order of {@link #items}, the last target first. */
   static List<UUID> order(State s, Workspace.Language language, UUID last) {
-    return choices(s, language, last).stream().map(c -> c.profile().id()).toList();
+    return groups(s, language, last).ids();
   }
 
-  /**
-   * A connection as the chooser lists it: what shows at its right, and whether a separator goes
-   * before it, as before the first that is not connected.
-   */
-  private record Choice(ConnectionProfile profile, String detail, boolean after) {}
+  /** The divider goes before the first disconnected connection other than the last target. */
+  private record Groups(List<UUID> ids, int divider) {}
 
-  private static List<Choice> choices(State s, Workspace.Language language, UUID last) {
-    var first = new ArrayList<Choice>();
-    var connected = new ArrayList<Choice>();
-    var others = new ArrayList<Choice>();
+  private static Groups groups(State s, Workspace.Language language, UUID last) {
+    var ids = new ArrayList<UUID>();
+    var others = new ArrayList<UUID>();
     for (var profile : s.profiles) {
       if (Workspace.Language.of(profile.provider()) != language) {
         continue;
       }
-      boolean live = s.catalog.connected(profile.id());
-      var detail = detail(s, profile, live);
-      if (profile.id().equals(last)) {
-        first.add(new Choice(profile, detail, false));
-      } else if (live) {
-        connected.add(new Choice(profile, detail, false));
+      var id = profile.id();
+      if (id.equals(last)) {
+        ids.addFirst(id);
+      } else if (s.catalog.connected(id)) {
+        ids.add(id);
       } else {
-        others.add(new Choice(profile, detail, others.isEmpty()));
+        others.add(id);
       }
     }
-    var all = new ArrayList<>(first);
-    all.addAll(connected);
-    all.addAll(others);
-    return all;
+    int divider = ids.size();
+    ids.addAll(others);
+    return new Groups(ids, divider);
   }
 
-  // Its folder path, and whether it is read-only and connected.
-  private static String detail(State s, ConnectionProfile profile, boolean live) {
-    var detail = new ArrayList<String>();
-    var path = s.workspace().path(profile.id());
-    if (path != null && !path.isEmpty()) {
-      detail.add(String.join(" / ", path.stream().map(Workspace.Folder::name).toList()));
+  private record Target(ConnectionProfile profile, String path) {
+    String detail(State s) {
+      String text = path;
+      if (profile.readOnly()) {
+        text = append(text, "Read-only");
+      }
+      if (!s.catalog.connected(profile.id())) {
+        text = append(text, "Not connected");
+      }
+      return "".equals(text) ? null : text;
     }
-    if (profile.readOnly()) {
-      detail.add("Read-only");
+
+    private static String append(String text, String status) {
+      return text == null ? status : text + " · " + status;
     }
-    if (!live) {
-      detail.add("Not connected");
+  }
+
+  // Walk the workspace once per open list, sharing each folder's path among its connections.
+  private static Map<UUID, Target> targets(State s) {
+    var targets = HashMap.<UUID, Target>newHashMap(s.profiles.size());
+    collect(s.workspace().entries(), null, targets);
+    return targets;
+  }
+
+  private static void collect(
+      List<Workspace.Entry> entries, String path, Map<UUID, Target> targets) {
+    for (var entry : entries) {
+      if (entry instanceof Workspace.Folder folder) {
+        var next = path == null ? folder.name() : path + " / " + folder.name();
+        collect(folder.entries(), next, targets);
+      } else if (entry instanceof ConnectionProfile profile) {
+        targets.put(profile.id(), new Target(profile, path));
+      }
     }
-    return String.join(" · ", detail);
   }
 }
