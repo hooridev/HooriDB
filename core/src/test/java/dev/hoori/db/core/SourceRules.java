@@ -168,7 +168,8 @@ public final class SourceRules {
       "whilst",
       "amongst");
 
-  private static final Pattern WORDS = Pattern.compile("[^A-Za-z]+|(?<=[a-z])(?=[A-Z])");
+  // Split a name at a lower-to-upper transition, keeping a run of capitals together.
+  private static final Pattern WORD = Pattern.compile("[A-Z]+[a-z]*|[a-z]+");
 
   private static final Map<String, String> HINTS = new TreeMap<>();
 
@@ -379,13 +380,13 @@ public final class SourceRules {
     }
 
     private void english() {
-      var lines = text.split("\n", -1);
-      for (int i = 0; i < lines.length; i++) {
-        for (var word : WORDS.split(lines[i])) {
-          if (!word.equals(word.toUpperCase()) && BRITISH.contains(word.toLowerCase())) {
-            findings.add(new Finding(
-                "english", "english " + path + " " + word.toLowerCase(), path + ":" + (i + 1)));
-          }
+      var words = WORD.matcher(text);
+      while (words.find()) {
+        var word = words.group();
+        var lower = word.toLowerCase();
+        if (BRITISH.contains(lower) && !word.equals(word.toUpperCase())) {
+          var line = unit.getLineMap().getLineNumber(words.start());
+          findings.add(new Finding("english", "english " + path + " " + lower, path + ":" + line));
         }
       }
     }
