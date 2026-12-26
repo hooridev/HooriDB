@@ -492,8 +492,85 @@ final class ResultEdits {
     var rows = new ArrayList<DataGrid.Range>();
     var cells = new ArrayList<DataGrid.CellValue>();
     var moments = Cells.Moments.of(s);
-    for (var change : edits.changes.changes()) {
-      int row = edits.changes.rowOf(change.key());
+    if (smallSelection(selected, t.layout().shownCount())) {
+      int count = edits.changes.rowCount();
+      for (var range : selected) {
+        int bottom = Math.min(range.bottom(), count - 1);
+        for (int row = range.top(); row <= bottom; row++) {
+          collectRow(t, range, row, moments, rows, cells);
+        }
+      }
+    } else {
+      collectChanges(t, selected, moments, rows, cells);
+    }
+    // A row revert removes an insert or unmarks a delete with its previous edits intact.
+    // Restore only updated cells first, while their grid row numbers are still valid.
+    int before = edits.changes.revision();
+    if (!cells.isEmpty()) {
+      edits.changes.set(cells);
+    }
+    if (!rows.isEmpty()) {
+      edits.changes.delete(rows);
+    }
+    // An error can mark a cell without an edit, in which case set did nothing.
+    if (edits.changes.revision() != before) {
+      t.afterChange();
+      if (edits.changes.isEmpty()) {
+        edits.writeProblem = null;
+      }
+    }
+  }
+
+  // Avoid sorting and copying every staged edit for a few cells. Bound the work even when
+  // Select All spans a large, sparsely edited table. GridChanges.count() itself scans the edits.
+  private static boolean smallSelection(List<DataGrid.Range> selected, int columns) {
+    long cells = 0;
+    for (var range : selected) {
+      int right = Math.min(range.right(), columns - 1);
+      cells += (range.bottom() - range.top() + 1L) * Math.max(1, right - range.left() + 1);
+      if (cells > 1_000) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static void collectRow(
+      Target t,
+      DataGrid.Range range,
+      int row,
+      Cells.Moments moments,
+      List<DataGrid.Range> rows,
+      List<DataGrid.CellValue> cells) {
+    var changes = t.edits().changes;
+    var status = changes.rowStatus(row);
+    if (status == DataGrid.Status.NEW || status == DataGrid.Status.DELETED) {
+      rows.add(new DataGrid.Range(row, 0, row, DataGrid.Range.ALL));
+      return;
+    }
+    int position = (int) changes.key(row);
+    if (status == DataGrid.Status.UNCHANGED || !t.rowLoaded(position)) {
+      return;
+    }
+    int right = Math.min(range.right(), t.layout().shownCount() - 1);
+    for (int at = range.left(); at <= right; at++) {
+      int col = t.layout().column(at);
+      if (changes.cellStatus(row, col) != DataGrid.Status.UNCHANGED) {
+        var original = Cells.cell(t.rowAt(position).get(col), moments);
+        cells.add(new DataGrid.CellValue(row, col, original));
+      }
+    }
+  }
+
+  private static void collectChanges(
+      Target t,
+      List<DataGrid.Range> selected,
+      Cells.Moments moments,
+      List<DataGrid.Range> rows,
+      List<DataGrid.CellValue> cells) {
+    var changes = t.edits().changes;
+    for (var change : changes.changes()) {
+      int row = changes.rowOf(change.key());
       if (row < 0) {
         continue;
       }
@@ -501,20 +578,6 @@ final class ResultEdits {
         originals(t, change, row, selected, moments, cells);
       } else if (selected.stream().anyMatch(r -> r.top() <= row && row <= r.bottom())) {
         rows.add(new DataGrid.Range(row, 0, row, DataGrid.Range.ALL));
-      }
-    }
-    // A row revert removes an insert or unmarks a delete with its previous edits intact.
-    // Restore only updated cells first, while their grid row numbers are still valid.
-    if (!cells.isEmpty()) {
-      edits.changes.set(cells);
-    }
-    if (!rows.isEmpty()) {
-      edits.changes.delete(rows);
-    }
-    if (!cells.isEmpty() || !rows.isEmpty()) {
-      t.afterChange();
-      if (edits.changes.isEmpty()) {
-        edits.writeProblem = null;
       }
     }
   }
@@ -532,9 +595,15 @@ final class ResultEdits {
     }
     for (int col : change.values().keySet()) {
       int at = t.layout().place(col);
-      if (at >= 0 && selected.stream().anyMatch(r -> r.contains(row, at))) {
-        var original = Cells.cell(t.rowAt(position).get(col), moments);
-        cells.add(new DataGrid.CellValue(row, col, original));
+      if (at < 0) {
+        continue;
+      }
+      for (var range : selected) {
+        if (range.contains(row, at)) {
+          var original = Cells.cell(t.rowAt(position).get(col), moments);
+          cells.add(new DataGrid.CellValue(row, col, original));
+          break;
+        }
       }
     }
   }

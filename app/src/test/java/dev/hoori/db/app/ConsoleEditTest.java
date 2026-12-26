@@ -16,6 +16,7 @@ import static dev.hoori.db.app.TableRig.cell;
 import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -184,6 +185,33 @@ class ConsoleEditTest {
   void revertSelectionAndRevertAllSendNothing() throws Exception {
     TableTabEditTest.revertCustomerEdits(c, openCustomers());
     assertEquals(0, servers.writeCount(), servers.calls.toString());
+  }
+
+  @Test
+  void revertingPartOfAPasteIncludesFailedCellsAndKeepsTheRest() throws Exception {
+    var app = openCustomers();
+    app.clipboard().write("Alicia\ta@example.com\nRobert\tb@example.com");
+    c.run(app, "press #cell-0-1\nkey V control\nframe\n");
+    var o = k.tab(app).outputs.getFirst();
+    var changes = o.edits.changes;
+    changes.error(0, 1, "selected");
+    changes.error(0, 2, "kept");
+    o.selection.select(0, 1);
+    o.selection.toggle(1, 2);
+    ResultEdits.revertSelection(app.state(), o);
+
+    assertEquals("Alice", changes.cell(0, 1));
+    assertNull(changes.errorText(0, 1));
+    assertEquals("a@example.com", changes.cell(0, 2));
+    assertEquals("kept", changes.errorText(0, 2));
+    assertEquals("Robert", changes.cell(1, 1));
+    assertEquals("bob@example.com", changes.cell(1, 2));
+    changes.undo();
+    assertEquals("Alicia", changes.cell(0, 1));
+    assertEquals("b@example.com", changes.cell(1, 2));
+    changes.redo();
+    assertEquals("Alice", changes.cell(0, 1));
+    assertEquals("bob@example.com", changes.cell(1, 2));
   }
 
   @Test

@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
+import com.rethinkj.ui.kit.DataGrid;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Binary;
 import dev.hoori.db.core.data.Cut;
@@ -1050,6 +1051,37 @@ class TableTabEditTest {
         preview.contains(
             "INSERT INTO \\\"public\\\".\\\"items\\\" (\\\"name\\\", \\\"note\\\") VALUES ('Dave', NULL);"),
         preview);
+  }
+
+  @Test
+  void revertingAMixedRangeRestoresCellsBeforeRemovingNewRows() throws Exception {
+    var app = openCustomers();
+    var tab = t.tab(app);
+    var changes = tab.edits.changes;
+    app.clipboard().write("Alicia\nBobby\nCaroline");
+    c.run(app, "press #cell-0-1\nkey V control\nframe\n");
+    GridInput.deleteRows(tab, List.of(new DataGrid.Range(1, 0, 1, DataGrid.Range.ALL)));
+    GridInput.insertRow(tab, -1);
+    GridInput.commitCell(app.state(), tab, 0, 1, "Dave");
+
+    // The new row, Alice and the deletion of Bob. His edit predates the deletion.
+    tab.selection.select(0, 1);
+    tab.selection.extend(2, 1);
+    ResultEdits.revertSelection(app.state(), tab);
+    assertEquals(3, changes.rowCount());
+    assertEquals("Alice", changes.cell(0, 1));
+    assertEquals("Bobby", changes.cell(1, 1));
+    assertEquals(DataGrid.Status.CHANGED, changes.rowStatus(1));
+    assertEquals("Caroline", changes.cell(2, 1));
+
+    changes.undo();
+    tab.afterChange();
+    assertEquals("Dave", changes.cell(0, 1));
+    assertEquals("Alice", changes.cell(1, 1));
+    assertEquals(DataGrid.Status.DELETED, changes.rowStatus(2));
+    changes.undo();
+    tab.afterChange();
+    assertEquals("Alicia", changes.cell(1, 1));
   }
 
   @Test
