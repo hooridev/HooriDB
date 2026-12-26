@@ -31,13 +31,14 @@ class DocumentMonitorServerTest {
     var mark = "m" + UUID.randomUUID();
     try (var monitor = session(server.profile(), false);
         var other = session(server.profile(), false)) {
+      var reader = new DocumentMonitor(monitor);
       var sleeping = sleep(other, mark, 8);
       try {
-        var sessions = new DocumentMonitor(monitor).sessions();
+        var sessions = reader.sessions();
         var own = sessions.stream().filter(ServerSession::own).toList();
         assertEquals(1, own.size(), sessions.toString());
         assertFalse(own.getFirst().cancellable());
-        var found = MonitorServerTest.waitFor(new DocumentMonitor(monitor), mark);
+        var found = MonitorServerTest.waitFor(reader, mark);
         assertEquals(TestServer.USER, found.user());
         assertEquals(TestServer.DATABASE, found.database());
         assertTrue(found.client().startsWith("HooriDB ("), found.client());
@@ -51,6 +52,7 @@ class DocumentMonitorServerTest {
         assertFalse(found.statement().contains("lsid"), found.statement());
         // The idle connections of clients show too.
         assertTrue(sessions.stream().anyMatch(s -> s.state().equals("idle")), sessions.toString());
+        reader.cancel(found);
       } finally {
         sleeping.join();
       }
@@ -89,13 +91,19 @@ class DocumentMonitorServerTest {
     var server = TestServer.of(Provider.MONGODB);
     var mark = "m" + UUID.randomUUID();
     try (var monitor = session(server.profile(), true);
+        var cleanup = session(server.profile(), false);
         var other = session(server.profile(), false)) {
-      var sleeping = sleep(other, mark, 3);
+      var sleeping = sleep(other, mark, 8);
       try {
         var reader = new DocumentMonitor(monitor);
         var found = MonitorServerTest.waitFor(reader, mark);
         var refused = assertThrows(QueryException.class, () -> reader.cancel(found));
         assertTrue(refused.detail().contains("read-only"), refused.detail());
+        // The same operation is still running. Only the writable session can stop it.
+        var writer = new DocumentMonitor(cleanup);
+        var running = MonitorServerTest.waitFor(writer, mark);
+        assertEquals(found.operation(), running.operation());
+        writer.cancel(running);
       } finally {
         sleeping.join();
       }
