@@ -143,6 +143,7 @@ public final class KeyedRead {
   public static int compare(Object a, Object b) {
     return switch (a) {
       case String x when b instanceof String y -> codePoints(x, y);
+      case Long x when b instanceof Long y -> Long.compare(x, y);
       case Number x when b instanceof Number y -> numbers(x, y);
       case Boolean x when b instanceof Boolean y -> Boolean.compare(x, y);
       case LocalDate x when b instanceof LocalDate y -> x.compareTo(y);
