@@ -79,6 +79,19 @@ cd docs && bun install && bun run dev
 
 `bun install` also puts the Bun that the website's scripts run into `docs/node_modules`: the canary `1.4.5-canary.20261120.1`, pinned in `package.json` and `bun.lock`, as the first Bun with a linter. In `docs/`, `bun run lint` (rules in `.oxlintrc.json`), `bun run fmt` (settings in `bunfig.toml`) and `bun run check` (types) run it by its path, as the website's workflow does; a plain `bun fmt` or `bun check` runs the Bun on the `PATH` instead.
 
+### Focused tests
+
+From the repository root, format edited Java files and run a test in one Maven process. Replace the example class with the one you need.
+
+```sh
+mvn -pl core -Dtest=ConnectionProfileTest -DratchetFrom=HEAD spotless:apply test
+mvn -Papp-tests -Dtest=PlanViewTest -DratchetFrom=HEAD spotless:apply test
+```
+
+The `app-tests` profile builds core's test fixtures and runs tests only in app. Both commands fail if the selected module has no matching test. The Git filter limits formatting to files changed since `HEAD`, including new files. It helps most on a fresh checkout. Omit `-DratchetFrom=HEAD` to use the normal Spotless cache, or omit both that option and `spotless:apply` to rerun tests without formatting.
+
+When several agents edit one checkout, run Maven commands sequentially to avoid overwriting build outputs and share a final `mvn verify`. For concurrent builds in separate checkouts, `-Dtest.forks=1` limits each module to one test JVM and one set of database servers.
+
 ## Contributing
 
 Bug reports and pull requests are welcome on [GitHub](https://github.com/hooridev/HooriDB). Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages and run `mvn spotless:apply` before committing (`mvn verify` checks formatting). `mvn verify` also runs `SourceRulesTest`, which checks the code's rules, and CI runs `.github/repo-policy.sh`, which checks what a pull request may add.
