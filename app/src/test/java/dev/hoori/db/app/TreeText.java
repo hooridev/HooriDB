@@ -1,5 +1,11 @@
 package dev.hoori.db.app;
 
+import com.rethinkj.ui.App;
+import com.rethinkj.ui.Script;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -8,6 +14,29 @@ final class TreeText {
   private TreeText() {}
 
   private static final Pattern LEVEL = Pattern.compile(" level=(\\d+)");
+
+  private static final Pattern FRAME_SNAP = Pattern.compile("(?m)^frame\\R(snap ([\\w-]+))$");
+
+  /**
+   * Runs a script that only reads the main window's trees. Immediately after a frame its tree is
+   * current, so save it without rendering a PNG. Other steps stay with the script runner.
+   */
+  static void run(String script, App<?> app, Path out) throws IOException {
+    var snaps = FRAME_SNAP.matcher(script);
+    var names = new HashSet<String>();
+    int start = 0;
+    while (snaps.find()) {
+      Script.run(script.substring(start, snaps.start(1)), app, out);
+      var name = snaps.group(2);
+      if (!names.add(name)) {
+        throw new IllegalArgumentException("Duplicate snapshot " + name);
+      }
+      Files.createDirectories(out);
+      Files.writeString(out.resolve(name + ".tree.txt"), app.tree().dump());
+      start = snaps.end();
+    }
+    Script.run(script.substring(start), app, out);
+  }
 
   /** The first line of the tree that contains the text. */
   static String line(String tree, String text) {

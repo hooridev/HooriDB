@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
-import com.rethinkj.ui.Script;
 import com.rethinkj.ui.window.Window;
 import dev.hoori.db.core.Await;
 import dev.hoori.db.core.connect.ConnectionException.Failure;
@@ -130,7 +129,7 @@ class TestConnectionTest {
       """;
 
   void run(App<State> app, String script) throws IOException {
-    Script.run(script, app, out());
+    TreeText.run(script, app, out());
   }
 
   Path out() {

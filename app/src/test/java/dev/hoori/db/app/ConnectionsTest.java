@@ -13,7 +13,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
-import com.rethinkj.ui.Script;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
@@ -61,7 +60,7 @@ class ConnectionsTest {
 
   /** Goes on with an app that a script has run before. */
   void more(App<State> app, String script) throws IOException {
-    Script.run(script.replace("snap end", "advance 1\nframe\nsnap end"), app, dir.resolve("out"));
+    TreeText.run(script.replace("snap end", "advance 1\nframe\nsnap end"), app, dir.resolve("out"));
   }
 
   String tree(String snap) throws IOException {

@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
-import com.rethinkj.ui.Script;
 import dev.hoori.db.core.connect.ConnectionException.Failure;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
@@ -108,7 +107,7 @@ class SshTlsConnectionTest {
   }
 
   private void run(App<State> app, String script) throws IOException {
-    Script.run(script, app, dir.resolve("out"));
+    TreeText.run(script, app, dir.resolve("out"));
   }
 
   private String tree(String snap) throws IOException {
