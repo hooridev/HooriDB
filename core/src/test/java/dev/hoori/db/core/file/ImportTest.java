@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -43,6 +44,23 @@ class ImportTest {
     assertEquals(List.of(List.of("1", "Ann"), List.of("2", "Bo")), preview.rows());
     assertEquals(List.of(), Import.preview(file, Format.Delimited.CSV, 0).rows());
     assertThrows(IOException.class, () -> Import.preview(file, Format.Delimited.CSV, 3));
+  }
+
+  @Test
+  void previewsEmptyRowsAndFailsOnlyWhenTheBrokenRowIsRead() throws Exception {
+    var file = dir.resolve("codes.csv");
+    Files.writeString(file, "code\r\n" + "\r\n".repeat(20) + "\"open");
+    var empty = Collections.<String>singletonList(null);
+    var preview = Import.preview(file, Format.Delimited.CSV, 20);
+    assertEquals(Collections.nCopies(20, empty), preview.rows());
+
+    try (var rows = Import.open(file, Format.Delimited.CSV, List.of(0))) {
+      for (int line = 2; line <= 21; line++) {
+        assertEquals(new Inserts.Row.Values(line, empty), rows.next());
+      }
+      var error = assertThrows(IOException.class, rows::next);
+      assertEquals("The quoted value of line 22 does not end", error.getMessage());
+    }
   }
 
   @Test
