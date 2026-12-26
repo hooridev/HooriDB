@@ -253,6 +253,25 @@ class StatementReaderTest {
   }
 
   @Test
+  void sqlAndClientCommandsInRowsStayWithTheirCopy() throws IOException {
+    var rows = "\\connect ignored\r\nCOPY other FROM stdin;\r\n\\. extra\r\n$open$;😀\r\n";
+    var text = "\\restrict k\nSELECT $q$COPY x FROM stdin;$q$;\n"
+        + "COPY a FROM /* source */ stdin; -- rows\r\n"
+        + rows
+        + "\\.\r\nCOPY b FROM stdin;\n\\.\n\\unrestrict k\nSELECT 2;";
+    assertRead(
+        POSTGRESQL,
+        text,
+        List.of(
+            at(text, "restrict", "\\restrict k", 0, null),
+            at(text, "sql", "SELECT $q$COPY x FROM stdin;$q$", 0, null),
+            at(text, "copy", "COPY a FROM /* source */ stdin", 0, rows),
+            at(text, "copy", "COPY b FROM stdin", 0, ""),
+            at(text, "unrestrict", "\\unrestrict k", 0, null),
+            at(text, "sql", "SELECT 2", 0, null)));
+  }
+
+  @Test
   void aCopyAtTheEndOfTheFileTakesTheRestAsItsRows() throws IOException {
     var text = "COPY t FROM stdin;\n1\n2";
     assertRead(POSTGRESQL, text, List.of(at(text, "copy", "COPY t FROM stdin", 0, "1\n2")));
@@ -289,6 +308,22 @@ class StatementReaderTest {
       assertInstanceOf(StatementReader.Copy.class, reader.next().orElseThrow());
       assertEquals(new StatementReader.Sql("SELECT 1", 5, 26), reader.next().orElseThrow());
       assertTrue(reader.next().isEmpty());
+    }
+  }
+
+  @Test
+  void aPartlyReadCopyIsDrainedBeforeTheNextCopy() throws IOException {
+    var copy = "COPY t FROM stdin";
+    var first = copy + ";\n1\t😀\r\n2\tmore\r\n\\.\r\n";
+    var text = first + copy + ";\n3\n\\.";
+    for (int chunk : CHUNKS) {
+      var reader = new StatementReader(new StringReader(text), POSTGRESQL, -1, chunk);
+      assertInstanceOf(StatementReader.Copy.class, reader.next().orElseThrow());
+      var rows = reader.rows();
+      assertEquals('1', rows.read());
+      assertEquals(List.of(at(text, "copy", copy, first.length(), "3\n")), read(reader));
+      assertEquals(-1, rows.read());
+      assertEquals(text.getBytes(StandardCharsets.UTF_8).length, reader.offset());
     }
   }
 
