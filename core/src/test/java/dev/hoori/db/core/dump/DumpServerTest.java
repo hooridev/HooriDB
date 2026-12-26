@@ -279,10 +279,9 @@ class DumpServerTest {
       try (var from = databases.open(databases.source);
           var to = databases.open(databases.target)) {
         assertEquals(lines(from, facts), lines(to, facts));
-      }
-      for (var table : List.of("enforced_heir", "enforced_heir_child")) {
-        assertEquals(
-            databases.rows(databases.source, table), databases.rows(databases.target, table));
+        for (var table : List.of("enforced_heir", "enforced_heir_child")) {
+          assertEquals(databases.rows(from, table), databases.rows(to, table));
+        }
       }
     }
   }
@@ -717,9 +716,10 @@ class DumpServerTest {
         var objects = objects(from, container());
         assertEquals(objects.keySet(), objects(to, container(target)).keySet());
         assertEquals(definitions(from, container()), definitions(to, container(target)));
-        for (var name : objects.keySet()) {
-          if (objects.get(name).kind() == Item.Kind.TABLE) {
-            assertEquals(rows(source, objects.get(name).name()), rows(target, name), name);
+        for (var item : objects.values()) {
+          if (item.kind() == Item.Kind.TABLE) {
+            var name = item.name();
+            assertEquals(rows(from, name), rows(to, name), name);
           }
         }
       }
@@ -771,17 +771,21 @@ class DumpServerTest {
       return definitions;
     }
 
+    List<List<String>> rows(String database, String table) throws Exception {
+      try (var connection = open(database)) {
+        return rows(connection, table);
+      }
+    }
+
     // The table's rows as the server writes them, by their first column; on MariaDB and MySQL a
     // float as a double, which these servers write rounded otherwise.
-    List<List<String>> rows(String database, String table) throws Exception {
-      try (var connection = open(database);
-          var statement = connection.createStatement()) {
+    private List<List<String>> rows(Connection connection, String table) throws SQLException {
+      try (var statement = connection.createStatement()) {
         var qualified = provider == Provider.POSTGRESQL
             ? "public." + provider.quote(table)
             : provider.quote(table);
         // A constant after them, so that a table without columns has one to order by.
-        var select =
-            provider == Provider.POSTGRESQL ? "*, 0" : exactly(connection, database, table);
+        var select = provider == Provider.POSTGRESQL ? "*, 0" : exactly(connection, table);
         try (var result =
             statement.executeQuery("SELECT " + select + " FROM " + qualified + " ORDER BY 1")) {
           var rows = new ArrayList<List<String>>();
@@ -798,13 +802,11 @@ class DumpServerTest {
       }
     }
 
-    private String exactly(Connection connection, String database, String table)
-        throws SQLException {
+    private String exactly(Connection connection, String table) throws SQLException {
       try (var statement = connection.prepareStatement("""
           SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS
-          WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION""")) {
-        statement.setString(1, database);
-        statement.setString(2, table);
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION""")) {
+        statement.setString(1, table);
         var columns = new ArrayList<String>();
         try (var result = statement.executeQuery()) {
           while (result.next()) {
