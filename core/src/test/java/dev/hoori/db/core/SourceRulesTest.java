@@ -31,7 +31,8 @@ class SourceRulesTest {
             return a > 0 ? 1 : a < 0 ? -1 : 0;
           }
 
-          void colour() {}
+          // COLOUR and discoloured are left alone.
+          void pickColour() {}
 
           void fail() {
             throw new RuntimeException("no");
