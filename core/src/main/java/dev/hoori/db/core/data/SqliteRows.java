@@ -36,19 +36,22 @@ public final class SqliteRows extends EmbeddedRows {
   @Override
   Rows.Read read(Rows.Source source) {
     var field = Rows.field(source, kind(source.type()));
-    if (source.sql() == null) return new Rows.Read(field, null, List.of(), SqliteRows::value);
+    if (source.sql() == null) {
+      return new Rows.Read(field, null, List.of(), (r, i) -> value(r, i, false));
+    }
     return new Rows.Read(field, source.sql(), List.of(source.sql()), (r, i) -> {
-      var v = value(r, i);
+      var v = value(r, i, source.whole());
       if (source.whole()) return v;
       return Rows.shown(v);
     });
   }
 
-  private static Object value(ResultSet rows, int i) throws SQLException {
+  private static Object value(ResultSet rows, int i, boolean wholeBinary) throws SQLException {
     var value = rows.getObject(i);
     return switch (value) {
       case Integer n -> n.longValue();
-      case byte[] bytes -> new Binary(bytes, bytes.length);
+      case byte[] bytes ->
+        wholeBinary ? new Binary(bytes, bytes.length) : Rows.binaryPreview(bytes);
       case null, default -> value;
     };
   }

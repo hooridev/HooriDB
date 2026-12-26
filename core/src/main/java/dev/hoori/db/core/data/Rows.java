@@ -652,9 +652,7 @@ public final class Rows {
   public static Object shown(Object value) {
     return switch (value) {
       case String text when tooLong(text) -> cut(text);
-      case Binary binary
-      when !binary.cut() && binary.length() > LIMIT ->
-        new Binary(Arrays.copyOf(binary.bytes(), LIMIT), binary.length());
+      case Binary binary when !binary.cut() && binary.length() > LIMIT -> binary.prefix(LIMIT);
       case null, default -> value;
     };
   }
@@ -681,6 +679,11 @@ public final class Rows {
     return all;
   }
 
+  // Limit the driver's array before Binary takes its defensive copy.
+  static Binary binaryPreview(byte[] bytes) {
+    return new Binary(bytes.length <= LIMIT ? bytes : Arrays.copyOf(bytes, LIMIT), bytes.length);
+  }
+
   // A table's column read whole is the column itself.
   static Read binary(Source source, UnaryOperator<String> sql, String length) {
     if (source.whole()) {
@@ -693,9 +696,7 @@ public final class Rows {
     if (source.sql() == null) {
       return new Read(field(source, Kind.BINARY), null, List.of(), (rows, index) -> {
         var bytes = rows.getBytes(index);
-        return bytes == null
-            ? null
-            : new Binary(Arrays.copyOf(bytes, Math.min(bytes.length, LIMIT)), bytes.length);
+        return bytes == null ? null : binaryPreview(bytes);
       });
     }
     return new Read(
