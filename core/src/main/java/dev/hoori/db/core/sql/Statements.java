@@ -517,24 +517,17 @@ public final class Statements {
     boolean bodies = syntax.atomicBodies() || syntax.triggerBodies();
     while (i < n) {
       int from = i;
-      if (start < 0 && syntax.clientDelimiter() && delimiterCommand()) {
-        if (client != null) {
-          return new Part(Part.Kind.DELIMITER, from, i, i, delimiter, escapes);
-        }
-      } else if (start < 0
-          && text.charAt(i) == '\\'
-          && client != null
-          && client.backslashCommands()) {
+      Part part = null;
+      if (delimiterCommand(start)) {
+        part = new Part(Part.Kind.DELIMITER, from, i, i, delimiter, escapes);
+      } else if (backslashCommand(start)) {
         return command();
       } else if (blocks == 0 && text.startsWith(delimiter, i)) {
         i += delimiter.length();
-        var part = finish(start, end, i);
+        part = finish(start, end, i);
         start = -1;
         head = Head.START;
         parens = 0;
-        if (part != null) {
-          return part;
-        }
       } else if (whitespace(text.charAt(i))) {
         i++;
       } else if (code(bodies)) {
@@ -542,6 +535,9 @@ public final class Statements {
           start = from;
         }
         end = i;
+      }
+      if (client != null && part != null) {
+        return part;
       }
     }
     return finish(start, end, end);
@@ -663,6 +659,10 @@ public final class Statements {
       quotings.add(new Quoting(escapes, brackets, quotedNames));
     }
     return null;
+  }
+
+  private boolean backslashCommand(int start) {
+    return start < 0 && text.charAt(i) == '\\' && client != null && client.backslashCommands();
   }
 
   // At a backslash where a statement could begin: takes its line as a command of the client, as
@@ -935,7 +935,10 @@ public final class Statements {
 
   // At a word DELIMITER where a statement could begin: skips its line and takes its argument as
   // the delimiter, as the clients do; returns false if there is no such word.
-  private boolean delimiterCommand() {
+  private boolean delimiterCommand(int start) {
+    if (start >= 0 || !syntax.clientDelimiter()) {
+      return false;
+    }
     int n = text.length();
     int j = i + "DELIMITER".length();
     if (j > n
