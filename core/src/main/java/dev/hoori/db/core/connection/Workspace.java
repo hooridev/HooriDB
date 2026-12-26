@@ -265,11 +265,7 @@ public record Workspace(List<Workspace.Entry> entries) {
 
   /** The containing folder, or null at the top level and for missing entries. */
   public UUID parentId(UUID id) {
-    return locate(id)
-        .map(Location::parents)
-        .filter(path -> !path.isEmpty())
-        .map(path -> path.getLast().id())
-        .orElse(null);
+    return locate(id).map(Location::parentId).orElse(null);
   }
 
   /** Opens all ancestors in one edit so the entry is visible in the tree. */
@@ -287,7 +283,7 @@ public record Workspace(List<Workspace.Entry> entries) {
    */
   public boolean fits(UUID folder, Entry entry) {
     if (folder == null) {
-      return height(entry) <= DEPTH;
+      return fitsAt(0, height(entry));
     }
     return locate(folder).filter(at -> at.accepts(entry, Place.INTO)).isPresent();
   }
@@ -300,7 +296,7 @@ public record Workspace(List<Workspace.Entry> entries) {
    *     {@link #DEPTH}
    */
   public Workspace into(UUID folder, Entry entry) {
-    if (folder == null && height(entry) <= DEPTH) {
+    if (folder == null && fits(null, entry)) {
       return append(entry);
     }
     var at = locate(folder)
@@ -310,6 +306,28 @@ public record Workspace(List<Workspace.Entry> entries) {
     var children = new ArrayList<>(parent.entries());
     children.add(entry);
     return replace(at, List.of(new Folder(parent.id(), parent.name(), parent.open(), children)));
+  }
+
+  /**
+   * A destination for {@link Place#INTO}, with its folder names from the top down. The top has
+   * a null id and an empty path. An entry can fit even where it already is.
+   */
+  public record MoveTarget(UUID id, List<String> path, boolean current, boolean fits) {
+    public MoveTarget {
+      path = List.copyOf(path);
+    }
+  }
+
+  /**
+   * The top and every folder outside the entry's subtree, in workspace order. No targets for a
+   * missing entry. Find the entry and measure its height once for all the destinations.
+   */
+  public List<MoveTarget> moveTargets(UUID id) {
+    var targets = new ArrayList<MoveTarget>();
+    locate(id)
+        .ifPresent(from ->
+            from.collectTargets(null, entries, height(from.entry()), new ArrayList<>(), targets));
+    return List.copyOf(targets);
   }
 
   /**
@@ -401,11 +419,36 @@ public record Workspace(List<Workspace.Entry> entries) {
   }
 
   private record Location(Entry entry, List<Folder> parents) {
+    UUID parentId() {
+      return parents.isEmpty() ? null : parents.getLast().id();
+    }
+
     boolean accepts(Entry child, Place place) {
       boolean into = place == Place.INTO;
       return (!into || entry instanceof Folder)
-          && parents.size() + (into ? 1 : 0) + height(child) <= DEPTH;
+          && fitsAt(parents.size() + (into ? 1 : 0), height(child));
     }
+
+    void collectTargets(
+        UUID target,
+        List<Entry> children,
+        int height,
+        List<String> path,
+        List<MoveTarget> targets) {
+      targets.add(new MoveTarget(
+          target, path, Objects.equals(target, parentId()), fitsAt(path.size(), height)));
+      for (var child : children) {
+        if (child instanceof Folder folder && !folder.id().equals(entry.id())) {
+          path.add(folder.name());
+          collectTargets(folder.id(), folder.entries(), height, path, targets);
+          path.removeLast();
+        }
+      }
+    }
+  }
+
+  private static boolean fitsAt(int depth, int height) {
+    return depth + height <= DEPTH;
   }
 
   private Optional<Location> locate(UUID id) {

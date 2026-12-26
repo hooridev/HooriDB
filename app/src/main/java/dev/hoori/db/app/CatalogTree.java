@@ -2654,39 +2654,17 @@ final class CatalogTree {
    * where it is now checked, and where it does not fit disabled.
    */
   private static Menu.Item moveTo(State s, Node node) {
-    var now = s.workspace().parentId(node.id());
-    var items = new ArrayList<Menu.Item>();
-    items.add(Menu.item(
-            "Top level",
-            now != null && s.canMove(node, null, Workspace.Place.INTO)
-                ? () -> s.move(node, null, Workspace.Place.INTO)
-                : null)
-        .checked(now == null));
-    folders(s, node, now, s.workspace().entries(), "", items);
-    return Menu.submenu("Move to", items);
-  }
-
-  private static void folders(
-      State s,
-      Node node,
-      UUID now,
-      List<Workspace.Entry> entries,
-      String above,
-      List<Menu.Item> items) {
-    for (var entry : entries) {
-      if (!(entry instanceof Workspace.Folder f) || f.id().equals(node.id())) {
-        continue;
-      }
-      var target = new Node.Folder(f.id());
-      String name = above + f.name();
+    var destinations = s.workspace().moveTargets(node.id());
+    var items = new ArrayList<Menu.Item>(destinations.size());
+    for (var to : destinations) {
+      var target = to.id() == null ? null : new Node.Folder(to.id());
+      String name = target == null ? "Top level" : String.join(" / ", to.path());
       items.add(Menu.item(
               name,
-              !f.id().equals(now) && s.canMove(node, target, Workspace.Place.INTO)
-                  ? () -> s.move(node, target, Workspace.Place.INTO)
-                  : null)
-          .checked(f.id().equals(now)));
-      folders(s, node, now, f.entries(), name + " / ", items);
+              !to.current() && to.fits() ? () -> s.move(node, target, Workspace.Place.INTO) : null)
+          .checked(to.current()));
     }
+    return Menu.submenu("Move to", items);
   }
 
   /** Whether the user may drag the node: a folder, connection, query or diagram, not below. */
