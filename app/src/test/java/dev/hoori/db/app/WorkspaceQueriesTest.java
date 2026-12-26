@@ -106,7 +106,7 @@ class WorkspaceQueriesTest {
   void aQueryIsCreatedOpenedAutosavedRenamedDuplicatedMovedAndDeleted() throws Exception {
     var reports = folder("Reports", true);
     var app = c.app(new Workspace(List.of(SHOP, reports)));
-    c.run(
+    c.trees(
         app,
         START + "press role=treeitem label=\"Reports\"\nframe\n" + add("New query…")
             + "snap asked\n" + nameQuery("Daily orders") + SETTLE + "snap created\n");
@@ -119,7 +119,7 @@ class WorkspaceQueriesTest {
     assertEquals(Workspace.Language.SQL, created.language());
 
     // Open by Enter, edit text, autosave after pause; opening again raises the single tab.
-    c.run(
+    c.trees(
         app,
         "press role=treeitem label=\"Daily orders\"\nkey Enter\nframe\n" + type(COUNT)
             + "advance 1.5\nframe\n" + SETTLE + "snap edited\n"
@@ -135,7 +135,7 @@ class WorkspaceQueriesTest {
     assertEquals("Order count", saved().query(created.id()).name());
 
     // Duplicate goes right after original, Move to moves to top level, Delete closes its tab.
-    c.run(
+    c.trees(
         app,
         menu("Order count", "Duplicate") + SETTLE + "snap dup\n"
             + moveTo("Order count (copy)", "Top level") + SETTLE + "snap moved\n"
@@ -226,7 +226,7 @@ class WorkspaceQueriesTest {
     var app = c.app(new Workspace(List.of(INVENTORY, q)));
     c.ready(app, INVENTORY);
     // Before a target the markers split by standard SQL; on MariaDB the first line is a comment.
-    c.run(
+    c.trees(
         app,
         START + open("inventory") + SETTLE
             + "press role=treeitem label=\"Notes\"\nkey Enter\nframe\nframe\n"
@@ -256,7 +256,7 @@ class WorkspaceQueriesTest {
     var q = query("Orders", COUNT, Workspace.Language.SQL);
     var app = c.app(new Workspace(List.of(shop, q)));
     c.ready(app, shop);
-    c.run(
+    c.trees(
         app,
         START + "press role=treeitem label=\"Orders\"\nkey Enter\nframe\n"
             + "press role=button label=\"Run\"\n" + SHOWN + "snap ask\n"
@@ -277,7 +277,7 @@ class WorkspaceQueriesTest {
     c.ready(app, shop, inv);
     // Connect both so chooser asks on each run, open query, switch to Manual, run COUNT and pin it,
     // then run PAY to open a transaction on shop-prod.
-    c.run(
+    c.trees(
         app,
         START + open("shop-prod") + SETTLE + open("inventory") + SETTLE
             + "press role=treeitem label=\"Work\"\nkey Enter\nframe\n"
@@ -335,7 +335,7 @@ class WorkspaceQueriesTest {
     var prod = folder("Production", true, SHOP);
     var app = c.app(new Workspace(List.of(prod)));
     c.ready(app, SHOP);
-    c.run(
+    c.trees(
         app,
         START + menu("shop-prod", "New console") + SETTLE + type(ORDERS) + SAVE_TO_WORKSPACE
             + "snap asked\n" + nameQuery("All orders") + SETTLE + "snap saved\n");
@@ -356,7 +356,7 @@ class WorkspaceQueriesTest {
     var q = query("Report", COUNT, Workspace.Language.SQL);
     var reports = folder("Reports", true, SHOP, q);
     var app = c.app(new Workspace(List.of(reports)));
-    c.run(
+    c.trees(
         app,
         START + "press role=treeitem label=\"Report\"\nkey Enter\nframe\n"
             + menu("Reports", "Delete…") + "snap asked\n" + DELETE_CONTENTS + SETTLE
@@ -472,7 +472,7 @@ class WorkspaceQueriesTest {
     var app = c.app(new Workspace(List.of(SHOP, sql, shell)));
     c.ready(app, SHOP);
     k.servers.statement("SELECT $$a;b$$", List.of(FakeServers.made(1, "v: text")));
-    c.run(
+    c.trees(
         app,
         START + open("shop-prod") + SETTLE
             + "press role=treeitem label=\"Dollar\"\nkey Enter\nframe\nframe\nsnap untargeted\n");
@@ -490,7 +490,7 @@ class WorkspaceQueriesTest {
     assertEquals(List.of(), ConsoleEditorTest.options(commentTree), commentTree);
     c.run(app, "key Escape\nframe\n" + "key Backspace\n".repeat(10) + "frame\n");
     // Once run on PostgreSQL, it rescans with PostgreSQL's rules (2 statements).
-    c.run(
+    c.trees(
         app,
         "press #sql\nkey Home control\nkey Enter control\n" + SHOWN + "key Enter\n" + SHOWN + SETTLE
             + "frame\nsnap targeted\n");

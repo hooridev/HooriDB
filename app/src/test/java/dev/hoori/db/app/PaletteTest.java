@@ -182,7 +182,7 @@ class PaletteTest {
     var app = connected();
     c.run(app, TableRig.table("orders") + SETTLE);
     var before = List.copyOf(c.servers.calls);
-    c.run(app, GO_TO + """
+    c.trees(app, GO_TO + """
         type "ord"
         frame
         frame
@@ -230,7 +230,7 @@ class PaletteTest {
   @Test
   void atOrdFindsOrdersFirstAndEnterOpensItsTab() throws Exception {
     var app = connected();
-    c.run(
+    c.trees(
         app,
         GO_TO + "type \"ord\"\nframe\nsnap found\nkey Enter\n" + SHOWN + SETTLE + "snap end\n");
     var found = c.tree("found");
@@ -244,7 +244,7 @@ class PaletteTest {
   @Test
   void withoutAtTypingATableNameListsItAfterCommandsAndEnterOpensItsTab() throws Exception {
     var app = connected();
-    c.run(
+    c.trees(
         app,
         PALETTE + "snap blank\ntype \"st\"\nframe\nsnap mixed\n"
             + "key A control\ntype \"orders\"\nframe\nsnap found\nkey Enter\n" + SHOWN + SETTLE
@@ -316,7 +316,7 @@ class PaletteTest {
       throws Exception {
     var app = connected();
     var held = c.servers.hold("all tables " + PG + "/analytics");
-    c.run(
+    c.trees(
         app,
         GO_TO + "type \"ev\"\nframe\npress role=option label=\"analytics\"\n" + SHOWN
             + "snap pressed\nkey Escape\n" + SHOWN + "snap closed\n");
@@ -339,7 +339,7 @@ class PaletteTest {
   @Test
   void theShortcutsOpenCloseAndGoThroughTheTabsAndMoveTheFocus() throws Exception {
     var app = connected();
-    c.run(
+    c.trees(
         app,
         "press role=treeitem label=\"shop-prod\"\nframe\nkey N control\nframe\nsnap console\n"
             + "key W control\nframe\nsnap closed\n"
@@ -375,7 +375,7 @@ class PaletteTest {
   @Test
   void controlOneGoesBackToWhereTheFocusWasInAConsole() throws Exception {
     var app = connected();
-    c.run(
+    c.trees(
         app,
         "press role=treeitem label=\"shop-prod\"\nframe\nkey N control\nframe\n" + SETTLE
             + "snap new\nfocus role=button label=\"History\" in #console-actions\nframe\nkey 0 control\nframe\nsnap tree\n"
@@ -388,7 +388,7 @@ class PaletteTest {
   @Test
   void controlOneOnATableTabThatNeverHadTheFocusGoesToItsGrid() throws Exception {
     var app = connected();
-    c.run(
+    c.trees(
         app,
         "press role=treeitem label=\"orders\"\nkey Enter\nframe\n" + SETTLE + "snap opened\n"
             + "key 1 control\nframe\nsnap content\n");
@@ -402,7 +402,7 @@ class PaletteTest {
     var app = connected();
     var columns = "columns " + PG + "/shop.public.customers";
     var held = c.servers.hold(columns);
-    c.run(
+    c.trees(
         app,
         GO_TO + "type \"orders\"\nframe\nkey Enter\n" + SHOWN + SETTLE + "snap orders\n" + GO_TO
             + "type \"customers\"\nframe\nkey Enter\n" + SHOWN + "snap waiting\n");
@@ -418,7 +418,7 @@ class PaletteTest {
     assertTrue(line(built, "role=grid").contains("customers"), built);
     assertTrue(focused(built).contains("role=grid"), focused(built));
     // Where the focus was last in the tab, not its grid.
-    c.run(app, """
+    c.trees(app, """
             focus role=button label="Refresh"
             frame
             key 0 control
@@ -435,7 +435,7 @@ class PaletteTest {
   @Test
   void goToATableOpenBehindAConsoleFocusesItsGrid() throws Exception {
     var app = connected();
-    c.run(
+    c.trees(
         app,
         "press role=treeitem label=\"orders\"\nkey Enter\nframe\n" + SETTLE
             + "key N control\nframe\n" + SETTLE + "snap console\n"
@@ -451,7 +451,7 @@ class PaletteTest {
     var app = connected();
     var go =
         "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Go\"\n" + SHOWN;
-    c.run(
+    c.trees(
         app,
         GO_TO + "type \"orders\"\nframe\nkey Enter\n" + SHOWN + SETTLE
             + GO_TO + "type \"customers\"\nframe\nkey Enter\n" + SHOWN + SETTLE
@@ -474,10 +474,10 @@ class PaletteTest {
     var held = c.servers.hold(key);
     c.run(app, GO_TO + "type \"ev\"\nframe\npress role=option label=\"analytics\"\n" + SHOWN);
     CatalogRig.eventually(() -> c.servers.calls.contains(key));
-    c.run(app, "key Escape\n" + SHOWN + GO_TO + "type \"ord\"\nframe\nsnap again\n");
+    c.trees(app, "key Escape\n" + SHOWN + GO_TO + "type \"ord\"\nframe\nsnap again\n");
     CatalogRig.eventually(() -> c.servers.interrupted.contains(key));
     held.countDown();
-    c.run(app, SETTLE + "snap after\n");
+    c.trees(app, SETTLE + "snap after\n");
     for (var snap : List.of("again", "after")) {
       var tree = c.tree(snap);
       assertEquals(List.of("orders", "order_totals"), options(tree).subList(0, 2), tree);
@@ -513,7 +513,7 @@ class PaletteTest {
   @Test
   void typingInTheTreeFindsANodeAndLeavesItsKeysAlone() throws Exception {
     var app = connected();
-    c.run(
+    c.trees(
         app,
         "press role=treeitem label=\"shop-prod\"\nframe\ntype \"ord\"\nframe\nsnap ord\n"
             + "advance 2\ntype \"c\"\nframe\nsnap anew\n"
@@ -663,7 +663,7 @@ class PaletteTest {
           s, new Node.OfSchema(p.id(), new Schema(db.database(), "public", false)), true);
       c.run(app, SETTLE);
     }
-    c.run(
+    c.trees(
         app,
         GO_TO + "type \"orders\"\nframe\nkey ArrowDown\nframe\nframe\nsnap chosen\n" + "key Enter\n"
             + SHOWN + SETTLE);
@@ -695,7 +695,7 @@ class PaletteTest {
     c.run(app, open("orders"));
     CatalogRig.eventually(() -> c.servers.calls.contains("columns " + PG + "/shop.public.orders"));
     // Shop's sales schema is not read: its scan waits behind the held read, on the same lane.
-    c.run(
+    c.trees(
         app,
         GO_TO + "type \"inv\"\nframe\npress role=option label=\"shop\"\n" + SHOWN
             + "snap reading\nkey Escape\n" + SHOWN + open("customers"));
@@ -858,7 +858,7 @@ class PaletteTest {
     c.ready(app, SHOP);
 
     // Works even with no connection open: top-level query shows Workspace and opens on Enter.
-    c.run(
+    c.trees(
         app,
         START + GO_TO + "type \"quick\"\nframe\nsnap quick\nkey Enter\n" + SHOWN + SETTLE
             + "snap openedQuick\n");
@@ -870,7 +870,7 @@ class PaletteTest {
     assertTrue(focused(c.tree("openedQuick")).contains("#sql"), focused(c.tree("openedQuick")));
 
     // With a connection open, tables and nested queries rank together; folder path shows as where.
-    c.run(
+    c.trees(
         app,
         open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE + GO_TO
             + "type \"ord\"\nframe\nsnap ord\n"
@@ -952,7 +952,7 @@ class PaletteTest {
   @Test
   void itsKeysWithoutAScopeOpenThePaletteAtItsFirstStep() throws Exception {
     var app = connected();
-    c.run(
+    c.trees(
         app,
         FindTabTest.INVENTORY_ROW + "key F control shift\n" + SHOWN + "snap asked\n"
             + "type \"inv\"\nframe\nkey Enter\n" + SHOWN + "snap where\n");

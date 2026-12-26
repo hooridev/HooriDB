@@ -253,7 +253,7 @@ class ConsoleTest {
     assertEquals(1, result.selection.column());
     c.run(app, "focus #chart-bars\nkey ArrowRight\nframe\n");
     assertEquals(3, result.selection.row());
-    c.run(app, """
+    c.trees(app, """
         press #cell-1-1
         frame
         snap from-grid
@@ -297,7 +297,7 @@ class ConsoleTest {
         frame
         """ + type(";\n" + COUNT) + RUN);
     assertFalse(newTree.contains("#result-chart"));
-    c.run(app, """
+    c.trees(app, """
         press role=tab label="Result 1"
         frame
         frame
@@ -340,7 +340,7 @@ class ConsoleTest {
                 List.of("zero", 0L)))));
     servers.statement(NAMES, List.of(FakeServers.made(1, "name: text")));
     var app = rig.console(SHOP);
-    c.run(
+    c.trees(
         app,
         type(ORDERS) + RUN + "press #chart-toggle\nframe\nframe\nsnap bars\n"
             + "focus #chart-bars\nkey End\nframe\n");
@@ -496,7 +496,7 @@ class ConsoleTest {
     assertTrue(line(running, "#run ").contains("label=\"Run\""), "not Cancel at once: " + running);
     assertTrue(status(running).contains("\"Running…\""), running);
     // Run turns into Cancel once the statement has run for a while.
-    c.run(app, "advance 0.5\nframe\nsnap turning\nadvance 1\nframe\nsnap stoppable\n");
+    c.trees(app, "advance 0.5\nframe\nsnap turning\nadvance 1\nframe\nsnap stoppable\n");
     String turning = c.tree("turning");
     assertEquals(place(running, "#run"), place(turning, "#cancel"), "in Run's place");
     assertEquals(place(running, "#mode"), place(turning, "#mode"), "nothing moves");
@@ -589,7 +589,7 @@ class ConsoleTest {
   @Test
   void theWindowsTabKeysSwitchItsTabsAlsoFromAConsolesResults() throws Exception {
     var app = rig.console(SHOP);
-    c.run(app, TWO + KEYS);
+    c.trees(app, TWO + KEYS);
     var results = c.tree("results");
     assertTrue(PaletteTest.focused(results).contains("role=grid"), PaletteTest.focused(results));
     for (var snap : List.of("tab", "down", "up")) {
@@ -1231,7 +1231,7 @@ class ConsoleTest {
   @Test
   void anExplainWaitsForTheConnection() throws Exception {
     var app = rig.console(SHOP);
-    c.run(
+    c.trees(
         app,
         type(COUNT) + "press role=button label=\"Explain\" in #console-actions\nframe\n" + SETTLE
             + SETTLE + "snap waited\n");

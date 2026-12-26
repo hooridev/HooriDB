@@ -325,6 +325,11 @@ final class CatalogRig implements AutoCloseable {
     Script.run(script, app, dir.resolve("out"));
   }
 
+  /** Save only the main window's text trees at snapshots after a frame. */
+  void trees(App<State> app, String script) throws IOException {
+    TreeText.run(script, app, dir.resolve("out"));
+  }
+
   /** Inspect the last frame in the main window without rendering or writing an image. */
   String view(App<State> app, String script) throws IOException {
     run(app, script);

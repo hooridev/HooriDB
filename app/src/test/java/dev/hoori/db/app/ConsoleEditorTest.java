@@ -332,7 +332,7 @@ class ConsoleEditorTest {
   @Test
   void aDotTypedOpensTheListOfWhatComesAfterIt() throws Exception {
     var app = console.console(SHOP);
-    console.c.run(
+    console.c.trees(
         app,
         TREE + type("SELECT * FROM public") + "type \".\"\nframe\nadvance 1\nframe\nsnap tables\n"
             + "key A control\nkey Delete\n" + type("SELECT  FROM orders o") + "key Home\n"
@@ -397,7 +397,7 @@ class ConsoleEditorTest {
     var keys = "foreign keys " + PG + "/shop.public.orders";
     servers.fail(keys, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
     var app = console.console(SHOP);
-    console.c.run(
+    console.c.trees(
         app,
         TREE + type("SELECT * FROM orders JOIN o") + "type \"r\"\nframe\nadvance 1\nframe\n"
             + SETTLE + SETTLE + "snap settled\n");
@@ -453,7 +453,7 @@ class ConsoleEditorTest {
     var list = repeated.substring(repeated.indexOf("#completions"));
     // The alias names the table, and the documentation follows the highlight.
     assertTrue(list.contains("text \"o\"") && list.contains("text \"c\""), list);
-    console.c.run(
+    console.c.trees(
         app, DOCUMENTED + "snap first\nkey ArrowDown\nframe\n" + DOCUMENTED + "snap second\n");
     assertTrue(console.c.tree("first").contains("In table public.orders"), console.c.tree("first"));
     var second = console.c.tree("second");
@@ -466,7 +466,7 @@ class ConsoleEditorTest {
   void anAliasOfTwoTablesInAUnionNamesEachColumnByItsTable() throws Exception {
     var app = console.console(SHOP);
     var sql = "SELECT i FROM orders t UNION ALL SELECT id FROM customers t";
-    console.c.run(
+    console.c.trees(
         app,
         TREE + type(sql) + "key Home\n" + "key ArrowRight\n".repeat(8) + "type \"d\"\n" + READ
             + DOCUMENTED + "snap first\nkey ArrowDown\nframe\n" + DOCUMENTED + "snap second\n");
@@ -550,7 +550,7 @@ class ConsoleEditorTest {
               *id: integer
         """);
     var app = console.console(ODD);
-    console.c.run(
+    console.c.trees(
         app,
         open("odd") + SETTLE + type("SELECT * FROM O") + "type \"r\"\nframe\n" + SETTLE
             + "type \"d\"\n" + "frame\nadvance 1\nframe\nsnap odd\nkey Enter\nframe\n");
@@ -559,7 +559,7 @@ class ConsoleEditorTest {
     console.c.run(app, "type \" JOIN u\"\ntype \"s\"\nframe\nadvance 1\nframe\nkey Enter\nframe\n");
     assertEquals("SELECT * FROM \"Order Items\" JOIN \"user\"", console.tab(app).text);
     // Off the search path, with its schema.
-    console.c.run(
+    console.c.trees(
         app,
         "type \" JOIN I\"\ntype \"n\"\nframe\nadvance 1\nframe\nsnap other\nkey Enter\nframe\n");
     assertEquals(List.of("Sales.Invoices"), options(console.c.tree("other")));
@@ -576,7 +576,7 @@ class ConsoleEditorTest {
     console.c.run(
         app, open("shop-prod") + SETTLE + type("SELECT * FROM o") + "type \"r\"\n" + "frame\n");
     CatalogRig.eventually(() -> servers.calls.contains(tables));
-    console.c.run(app, "key W control\nframe\n" + SETTLE + "snap closed\n");
+    console.c.trees(app, "key W control\nframe\n" + SETTLE + "snap closed\n");
     CatalogRig.eventually(() -> servers.interrupted.contains(tables));
     assertFalse(servers.done.contains(tables), servers.done.toString());
     held.countDown();
@@ -585,7 +585,7 @@ class ConsoleEditorTest {
   @Test
   void aMariadbConsoleOffersMariadbsKeywordsAndNotPostgresqls() throws Exception {
     var app = console.console(INVENTORY);
-    console.c.run(
+    console.c.trees(
         app,
         type("SELECT * FROM items ST") + "type \"R\"\nframe\nadvance 1\nframe\nsnap join\n"
             + "key Escape\ntype \";\"\nkey Enter\ntype \"V\"\ntype \"A\"\nframe\nadvance 1\nframe\nsnap va\n");
@@ -609,13 +609,13 @@ class ConsoleEditorTest {
   @Test
   void aCommentGetsNoCompletionsAndEnterMakesANewLine() throws Exception {
     var app = console.console(SHOP);
-    console.c.run(
+    console.c.trees(
         app,
         TREE + type("SELECT 1 -- se") + "type \"l\"\nframe\nadvance 1\nframe\nsnap comment\n"
             + "key Enter\nframe\n");
     assertEquals(List.of(), options(console.c.tree("comment")));
     assertEquals("SELECT 1 -- sel\n", console.tab(app).text);
-    console.c.run(
+    console.c.trees(
         app, "type \"-- se\"\ntype \"l\"\nframe\nadvance 1\nframe\nsnap alone\nkey Enter\nframe\n");
     assertEquals(List.of(), options(console.c.tree("alone")));
     assertEquals("SELECT 1 -- sel\n-- sel\n", console.tab(app).text);
@@ -643,7 +643,7 @@ class ConsoleEditorTest {
         open("audited") + SETTLE + type("SELECT  FROM orders o") + "key Home\n"
             + "key ArrowRight\n".repeat(7) + "type \"o.\"\n" + READ);
     assertEquals(List.of("id", "total"), options(columnsTree));
-    console.c.run(app, """
+    console.c.trees(app, """
             key Escape
             key A control
             type "SELECT * FROM e"
@@ -926,14 +926,14 @@ class ConsoleEditorTest {
   @Test
   void keywordCaseChangesSqlCompletionsBetweenUpperAndLower() throws Exception {
     var app = console.console(SHOP);
-    console.c.run(
+    console.c.trees(
         app, "press #sql\ntype \"sel\"\nframe\nadvance 1\nframe\nsnap upper\nkey Enter\nframe\n");
     var upper = options(console.c.tree("upper"));
     assertEquals("SELECT", upper.getFirst(), upper.toString());
     assertEquals("SELECT", console.tab(app).text);
 
     app.state().choose(app.state().settings.withKeywordCase(Settings.KeywordCase.LOWER));
-    console.c.run(app, """
+    console.c.trees(app, """
         key A control
         key Delete
         type "sel"
@@ -1666,7 +1666,7 @@ class ConsoleEditorTest {
     assertEquals(List.of("customer_id", "placed_at", "total"), options(insertTree));
 
     // SELECT *| expands all columns of the referenced table.
-    console.c.run(
+    console.c.trees(
         app,
         "key A control\nkey Backspace\n"
             + type("SELECT * FROM orders")
@@ -1678,7 +1678,7 @@ class ConsoleEditorTest {
     assertEquals("SELECT id, customer_id, placed_at, total FROM orders", console.tab(app).text);
 
     // SQL dialect functions appear with signature and documentation.
-    console.c.run(
+    console.c.trees(
         app,
         "key A control\nkey Backspace\n"
             + type("SELECT date_tr")
@@ -1817,7 +1817,7 @@ class ConsoleEditorTest {
     var twice = "SELECT i FROM (SELECT 1 AS id) a, (SELECT 2 AS id) b";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(twice) + "frame\n");
     caretAfter(app, twice, "SELECT i");
-    console.c.run(app, "frame\n" + COMPLETE + "snap derived-twice\nkey Enter\nframe\n");
+    console.c.trees(app, "frame\n" + COMPLETE + "snap derived-twice\nkey Enter\nframe\n");
     assertEquals(List.of("id", "id"), options(console.c.tree("derived-twice")).subList(0, 2));
     assertEquals("SELECT a.id FROM (SELECT 1 AS id) a, (SELECT 2 AS id) b", console.tab(app).text);
   }
@@ -1872,13 +1872,13 @@ class ConsoleEditorTest {
   void liveChecksStatementFoldingNavigationAndCommentToggleWorkInConsole() throws Exception {
     var app = console.console(SHOP);
     // 1. Live warning on UPDATE without WHERE before running, cleared once WHERE is added.
-    console.c.run(app, type("UPDATE orders SET total = 0") + "frame\nsnap unbounded\n");
+    console.c.trees(app, type("UPDATE orders SET total = 0") + "frame\nsnap unbounded\n");
     assertEquals(new Failure.Place(0, 6), underlined(app));
     console.c.run(app, "type \" WHERE id = 1\"\nframe\n");
     assertNull(underlined(app));
 
     // 2. Live warning on unknown qualified column once table columns are cached.
-    console.c.run(
+    console.c.trees(
         app,
         TREE
             + open("orders")
@@ -1899,7 +1899,7 @@ class ConsoleEditorTest {
             + "move #line-0\nframe\npress #fold-line-0\nframe\n");
     assertTrue(foldedTree.contains("#fold-0"), foldedTree);
     // Unfold, then jump between statements with Ctrl+Alt+ArrowDown and Ctrl+Alt+ArrowUp.
-    console.c.run(app, """
+    console.c.trees(app, """
         press #fold-0
         frame
         key Home control
@@ -2060,7 +2060,7 @@ class ConsoleEditorTest {
 
     var app = console.console(SHOP);
     // CALL triggers loading procedures and completes archive_orders with caret inside ().
-    console.c.run(
+    console.c.trees(
         app,
         open("shop-prod")
             + SETTLE
@@ -2074,7 +2074,7 @@ class ConsoleEditorTest {
     assertEquals(String.valueOf("CALL archive_orders(".length()), caret(console.c.tree("called")));
 
     // Once routines are loaded, functions complete in SELECT, show Quick Doc, and open on Ctrl+B.
-    console.c.run(
+    console.c.trees(
         app,
         "key A control\nkey Delete\n" + type("SELECT calc_") + COMPLETE + DOCUMENTED
             + "snap fn-comp\nkey Enter\nframe\n");

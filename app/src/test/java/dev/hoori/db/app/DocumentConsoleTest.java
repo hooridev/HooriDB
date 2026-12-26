@@ -198,7 +198,7 @@ class DocumentConsoleTest {
     assertFalse(
         c.servers.calls.contains("paths " + MONGO + "/hoori.orders"), c.servers.calls.toString());
     // Quoted document key lazily loads nested paths and completes without duplicating the prefix.
-    c.run(
+    c.trees(
         app,
         "press #sql\nkey A control\nkey Delete\n" + type("db.orders.find({ \"address.ci")
             + ConsoleEditorTest.READ
@@ -216,7 +216,7 @@ class DocumentConsoleTest {
     assertEquals("db.orders.find({ \"address.city\" })", tab(app).text);
 
     // Aggregation field reference "$address.zi" completes to "$address.zip".
-    c.run(
+    c.trees(
         app,
         "key A control\nkey Delete\n"
             + type("db.orders.aggregate([{ $group: { _id: \"$address.zi")
@@ -299,7 +299,7 @@ class DocumentConsoleTest {
     assertEquals(List.of(), offered(app, "db.orders.find({ note: /db."));
     assertEquals(List.of(), offered(app, "db.orders.find({ name: /Ada/i"));
     // Nor between the two characters of a comment's opener.
-    c.run(
+    c.trees(
         app,
         "press #sql\nkey A control\nkey Delete\n" + type("db.orders.find() // x") + "key End\n"
             + "key ArrowLeft\n".repeat(3) + COMPLETE + "snap opener\n");
@@ -441,7 +441,7 @@ class DocumentConsoleTest {
     assertTrue(ConsoleRig.near(emptyJson, "#result-status").contains("0 documents"), emptyJson);
     assertTrue(line(emptyJson, "role=button label=\"Next page\"").contains("disabled"), emptyJson);
 
-    c.run(app, show("Tree") + "snap empty-tree\n" + show("Grid") + "snap empty-grid\n");
+    c.trees(app, show("Tree") + "snap empty-tree\n" + show("Grid") + "snap empty-grid\n");
     var emptyTree = c.tree("empty-tree");
     assertTrue(ConsoleRig.near(emptyTree, "#result-shown").contains("\"Tree\""), emptyTree);
     assertTrue(emptyTree.contains("#no-documents"), emptyTree);
@@ -634,7 +634,7 @@ class DocumentConsoleTest {
     if (sidebar > 0) {
       app.state().sidebar = Split.Position.first(sidebar);
     }
-    c.run(
+    c.trees(
         app,
         "size 841 760\nframe\n"
             + type(query)

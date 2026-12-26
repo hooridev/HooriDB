@@ -625,7 +625,7 @@ class TableTabTest {
     servers.rows(ORDERS, 50, OptionalLong.empty()); // as a view on MySQL
     servers.rows(BIG, 1000, OptionalLong.empty());
     var app = rig.shop();
-    c.run(app, table("orders") + SETTLE + "snap orders\n" + table("big") + SETTLE + "snap big\n");
+    c.trees(app, table("orders") + SETTLE + "snap orders\n" + table("big") + SETTLE + "snap big\n");
     assertTrue(status(c.tree("orders")).contains("\"50 rows\""), c.tree("orders"));
     // Each full page at the end says that there are more, which the grid then asks for.
     assertTrue(status(c.tree("big")).contains("\"At least "), c.tree("big"));
@@ -684,7 +684,7 @@ class TableTabTest {
   @Test
   void filtersCanFoldWhenEmptyAndStayAvailableForDraftsAndHeaderSorts() throws Exception {
     var app = rig.shop();
-    c.run(app, table("orders") + SETTLE + """
+    c.trees(app, table("orders") + SETTLE + """
         press role=button label="Hide filters"
         frame
         snap folded
@@ -748,7 +748,7 @@ class TableTabTest {
     assertEquals(1, app.state().keeping.uiState().grids().size());
 
     var again = rig.shop();
-    c.run(again, table("orders") + SETTLE + "size 1680 900\nframe\nsnap kept\n");
+    c.trees(again, table("orders") + SETTLE + "size 1680 900\nframe\nsnap kept\n");
     var tab = rig.tab(again);
     assertEquals(List.of(0, 3, 2), tab.layout.key());
     assertEquals(1, tab.layout.frozen());
@@ -864,7 +864,7 @@ class TableTabTest {
     c.run(app, table("orders") + SETTLE);
     for (var x : cases) {
       servers.fail(key, FakeServers.queryFailure(QueryException.Failure.valueOf(x[0])));
-      c.run(
+      c.trees(
           app,
           "press role=button label=\"Refresh\" in #table-actions\nframe\n" + SETTLE
               + "advance 1\nframe\nsnap " + x[0] + "\n");
@@ -875,7 +875,7 @@ class TableTabTest {
       assertTrue(tree.contains("role=button label=\"Try again\""), tree);
     }
     servers.heal(key);
-    c.run(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
+    c.trees(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
     assertFalse(c.tree("end").contains("role=note"), c.tree("end"));
     assertTrue(cell(c.tree("end"), 0, 0).contains("\"1\""), c.tree("end"));
   }
@@ -930,7 +930,7 @@ class TableTabTest {
   @Test
   void deletingAConnectionClosesItsTabsAfterAsking() throws Exception {
     var app = rig.shop();
-    c.run(
+    c.trees(
         app,
         table("orders") + SETTLE + menu("shop-prod", "Delete…")
             + "press role=button label=\"Disconnect\"\nframe\nadvance 1\nframe\nsnap asked\n"
@@ -2530,7 +2530,7 @@ class TableTabTest {
     assertTrue(status(manyFiltered).contains("\"At least 200 documents\""), manyFiltered);
 
     // Turn to page 2 in JSON, then apply Filter + Sort: resets to page 1 across JSON and Tree.
-    c.run(
+    c.trees(
         app,
         """
         press role=radio label="JSON"
@@ -2586,7 +2586,7 @@ class TableTabTest {
         .toList();
     servers.documents(path, all);
     var app = mongoOrders();
-    c.run(app, """
+    c.trees(app, """
         press role=radio label="Tree"
         frame
         advance 1
@@ -2663,7 +2663,7 @@ class TableTabTest {
     assertEquals(before, servers.calls.size(), "Enter took completion without querying");
 
     // Dollar opens query operators immediately; value constructors are also offered.
-    c.run(
+    c.trees(
         app,
         clause("Filter", "{ total: { ")
             + "type \"$\"\nframe\nadvance 1\nframe\nsnap op-complete\n"
@@ -3611,7 +3611,7 @@ class TableTabTest {
     c.run(app, "size 1400 760\nframe\n" + table("kinds") + SETTLE);
 
     // 1. Build OR with nested AND group and Not equal via the Conditions dialog.
-    c.run(app, """
+    c.trees(app, """
             press #conditions
             frame
             advance 1
@@ -3690,7 +3690,7 @@ class TableTabTest {
 
     // 1b. A header filter joins the builder's OR clause, which stays in the builder beside it and
     // in the field once the header filter is removed.
-    c.run(
+    c.trees(
         app,
         openFilter(0)
             + "type \"1\"\nframe\npress #to\nframe\ntype \"10\"\nframe\nkey Enter\nframe\n"
@@ -3702,7 +3702,7 @@ class TableTabTest {
     String beside = c.tree("sql-or-beside-header");
     assertTrue(beside.contains("#from-0 "), beside);
     assertTrue(beside.contains("#clause-1-1 "), beside);
-    c.run(
+    c.trees(
         app,
         "press role=button label=\"Remove id 1 – 10\"\nframe\nadvance 1\nframe\n"
             + SETTLE
@@ -3715,7 +3715,7 @@ class TableTabTest {
     assertFalse(line(orKept, "role=radio label=\"OR\"").contains("checked=false"), orKept);
 
     // 2. Reopening shows the saved nested tree; replacing with a flat AND syncs header chips.
-    c.run(app, """
+    c.trees(app, """
             press #conditions
             frame
             advance 1
@@ -3768,7 +3768,7 @@ class TableTabTest {
     assertTrue(flatTree.contains("id 1 – 10"), flatTree);
 
     // 3. Removing a header chip syncs back to the builder, and removing the last clears WHERE.
-    c.run(app, """
+    c.trees(app, """
             press role=button label="Remove name contains Ada"
             frame
             advance 1
@@ -3834,7 +3834,7 @@ class TableTabTest {
     // 5. Pending edits ask before applying conditions from the builder.
     var custWhere = "LOWER(\"name\") = LOWER('Ada')";
     servers.values(PG + "/shop.public.customers WHERE " + custWhere, List.of(List.of(1L, "Ada")));
-    c.run(
+    c.trees(
         app,
         table("customers")
             + SETTLE
@@ -3952,7 +3952,7 @@ class TableTabTest {
 
     // Release gate: nested path `address.city` arrives and can be selected.
     pathsGate.countDown();
-    c.run(app, SETTLE + """
+    c.trees(app, SETTLE + """
                 press role=menuitem label="address.city"
                 frame
                 advance 1
@@ -4019,7 +4019,7 @@ class TableTabTest {
         c.tree("mongo-conditions-applied"));
 
     // 1b. A header filter joins the builder's $or, which stays once the header filter goes.
-    c.run(
+    c.trees(
         app,
         openFilter(1)
             + "type \"Ada\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n"
@@ -4030,7 +4030,7 @@ class TableTabTest {
     String mongoBeside = c.tree("mongo-or-beside-header");
     assertTrue(line(mongoBeside, "#field-0 ").contains("label=\"customer\""), mongoBeside);
     assertTrue(mongoBeside.contains("#clause-1-1 "), mongoBeside);
-    c.run(
+    c.trees(
         app,
         "press role=button label=\"Remove customer contains Ada\"\nframe\nadvance 1\nframe\n"
             + SETTLE

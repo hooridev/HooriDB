@@ -76,7 +76,7 @@ class ConnectionColorsTest {
   @Test
   void aColorChosenInTheDialogShowsAtTheRowAndSurvivesARestart() throws Exception {
     var app = c.app(SHOP);
-    c.run(
+    c.trees(
         app,
         START + "snap none\n" + menu("shop-prod", "Profile", "Edit…") + SETTLE + "snap closed\n"
             + COLOR
@@ -133,7 +133,7 @@ class ConnectionColorsTest {
             .getFirst()
             .color());
 
-    c.run(restart(), START + "snap restarted\n");
+    c.trees(restart(), START + "snap restarted\n");
     assertEquals(1, marks(row(c.tree("restarted"), "shop-prod"), "red"));
   }
 
@@ -141,7 +141,7 @@ class ConnectionColorsTest {
   @Test
   void onlyAColorChangedAsksBeforeItIsDiscardedAndNoneTakesItAway() throws Exception {
     var app = c.app(SHOP.withColor(Color.RED));
-    c.run(
+    c.trees(
         app,
         START + menu("shop-prod", "Profile", "Edit…") + SETTLE + COLOR + swatch("Blue") + """
         key Escape
@@ -225,7 +225,7 @@ class ConnectionColorsTest {
     var file = dir.resolve("config").resolve(WorkspaceStore.FILE);
     Files.writeString(
         file, Files.readString(file).replace("\"tls\"", "\"color\": \"crimson\", \"tls\""));
-    c.run(restart(), START + "snap end\n");
+    c.trees(restart(), START + "snap end\n");
     String end = c.tree("end");
     assertTrue(end.contains("Connections could not be read"), end);
     assertTrue(end.contains("\\\"color\\\" is not a color HooriDB knows"), end);

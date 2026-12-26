@@ -59,6 +59,10 @@ class UpdatesTest {
         version);
   }
 
+  void trees(App<State> app, String script) throws IOException {
+    TreeText.run(script, app, dir.resolve("out"));
+  }
+
   void run(App<State> app, String script) throws IOException {
     Script.run(script, app, dir.resolve("out"));
   }
@@ -140,7 +144,7 @@ class UpdatesTest {
     var updater = updater().publish("0.3.0");
     updater.offline = true;
     var app = app(updater, "0.2.0");
-    run(app, START + "snap start\n");
+    trees(app, START + "snap start\n");
     assertFalse(tree("start").contains("#update"), tree("start"));
     assertEquals(null, app.state().updates.notice);
   }
@@ -151,7 +155,7 @@ class UpdatesTest {
     var updater = updater().publish("0.3.0");
     updater.failDownload = new IOException("HooriDB-0.3.0-linux-x64.tar.gz does not match");
     var app = app(updater, "0.2.0");
-    run(app, START + "snap failed\n");
+    trees(app, START + "snap failed\n");
     var failed = tree("failed");
     assertTrue(failed.contains("HooriDB 0.3.0 could not be downloaded"), failed);
     assertTrue(failed.contains("does not match"), failed);
@@ -244,7 +248,7 @@ class UpdatesTest {
     var app = app(updater, "0.2.0");
     run(app, "size 1200 760\nframe\nawait\n");
     assertEquals(Version.parse("0.3.0"), stored().skipped(), "saved before the start takes it");
-    run(app, START + "snap undone\n");
+    trees(app, START + "snap undone\n");
     var undone = tree("undone");
     assertTrue(undone.contains("The update to HooriDB 0.3.0 was undone"), undone);
     assertTrue(undone.contains("It did not start in time, so HooriDB 0.2.0 runs again."), undone);
@@ -253,7 +257,7 @@ class UpdatesTest {
     assertEquals(List.of(), updater.downloaded, "not checked again at once");
 
     var again = updater().publish("0.3.0");
-    run(app(again, "0.2.0"), START + "snap again\n");
+    trees(app(again, "0.2.0"), START + "snap again\n");
     assertFalse(tree("again").contains("#update"), tree("again"));
     assertEquals(List.of(), again.downloaded);
 
@@ -390,7 +394,7 @@ class UpdatesTest {
         "checksum",
         "The download does not match its checksum");
     var app = app(updater, "0.2.0");
-    run(app, START + "snap rejected\n");
+    trees(app, START + "snap rejected\n");
     var rejected = tree("rejected");
     assertTrue(rejected.contains("The update was not applied"), rejected);
     assertTrue(rejected.contains("The download does not match its checksum"), rejected);
@@ -402,7 +406,7 @@ class UpdatesTest {
   void aDevelopmentBuildWritesNoUpdateSettings() throws Exception {
     var updater = updater().publish("0.3.0");
     var app = app(updater, HooriDb.version());
-    run(app, START + "snap start\n");
+    trees(app, START + "snap start\n");
     assertFalse(Files.exists(dir.resolve("config").resolve(UpdateStore.FILE)));
     assertEquals(List.of(), updater.downloaded);
     assertEquals(Channel.STABLE, app.state().updates.channel());
@@ -503,7 +507,7 @@ class UpdatesTest {
     app.state().updates.channel(app.state(), Channel.STABLE);
     run(app, "frame\n");
     updater.reading.countDown();
-    run(app, "await\nframe\n".repeat(4) + OPENED + "snap start\n");
+    trees(app, "await\nframe\n".repeat(4) + OPENED + "snap start\n");
     var start = tree("start");
     assertTrue(start.contains("HooriDB 0.2.0 is ready"), start);
     assertFalse(start.contains("Try again"), start);
@@ -701,7 +705,7 @@ class UpdatesTest {
         .publish("0.3.0", published, notes30);
     var readyApp = app(readyUpdater, "0.2.0");
     readyApp.state().zone = ZoneId.of("Europe/Berlin");
-    run(
+    trees(
         readyApp,
         START + "move role=note label=\"HooriDB 0.3.0 is ready\"\nframe\nadvance 1\nframe\n"
             + "frame\nsnap ready-tip\n");
@@ -730,7 +734,7 @@ class UpdatesTest {
     availUpdater.writable = false;
     var availApp = app(availUpdater, "0.2.0");
     availApp.state().zone = ZoneId.of("UTC");
-    run(
+    trees(
         availApp,
         START + "move role=note label=\"HooriDB 0.3.0 is available\"\nframe\nadvance 1\nframe\n"
             + "frame\nsnap avail-tip\n");
@@ -758,7 +762,7 @@ class UpdatesTest {
             "0.3.1",
             Instant.parse("2026-11-22T12:00:00Z"),
             "* fix: keep the caret by @bob in https://github.com/hooridev/HooriDB/pull/2");
-    run(
+    trees(
         app(updater, "0.2.0"),
         START + "move role=note label=\"HooriDB 0.3.1 is ready\"\nframe\nadvance 1\nframe\n"
             + "frame\nsnap skipped-tip\n");
@@ -774,7 +778,7 @@ class UpdatesTest {
   void noticesWithoutChangesAndNonOfferNoticesHaveNoTooltip() throws Exception {
     var emptyUpdater = updater().publish("0.3.0");
     var emptyApp = app(emptyUpdater, "0.2.0");
-    run(
+    trees(
         emptyApp,
         START + "move role=note label=\"HooriDB 0.3.0 is ready\"\nframe\nadvance 1\nframe\n"
             + "frame\nsnap no-changes\n");
@@ -796,7 +800,7 @@ class UpdatesTest {
     lockedUpdater.result = new Installation.Result(
         Installation.Result.Status.REJECTED, "locked", "A file stayed locked");
     var lockedApp = app(lockedUpdater, "0.2.0");
-    run(
+    trees(
         lockedApp,
         START + "move role=note label=\"The update was not applied\"\nframe\nadvance 1\nframe\n"
             + "frame\nsnap locked-tip\n");
@@ -806,7 +810,7 @@ class UpdatesTest {
     rolledUpdater.result = new Installation.Result(
         Installation.Result.Status.ROLLED_BACK, "not-confirmed", "Not confirmed in time");
     var rolledApp = app(rolledUpdater, "0.2.0");
-    run(
+    trees(
         rolledApp,
         START + "move role=note label=\"The update to HooriDB 0.3.0 was undone\"\nframe\n"
             + "advance 1\nframe\nframe\nsnap rolled-tip\n");
