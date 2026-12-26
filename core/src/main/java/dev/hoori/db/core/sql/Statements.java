@@ -1,6 +1,7 @@
 package dev.hoori.db.core.sql;
 
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.dialect.ClientDialect;
 import dev.hoori.db.core.dialect.SyntaxDialect;
 import dev.hoori.db.core.document.Lexer;
 import dev.hoori.db.core.document.Script;
@@ -52,10 +53,8 @@ public final class Statements {
   private Quoting initial;
   private String delimiter = ";";
   private int i;
-  // A file's scan: what it finds, its client's commands among them; null for a text of the editor.
-  private List<Part> parts;
-  // Whether a backslash where a statement could begin is a command of the client, to its line end.
-  private boolean backslashCommands;
+  // The client whose file is being read, or null for a text of the editor.
+  private ClientDialect client;
   // What the last token() skipped, and whether a caret right after it is still inside it.
   private Piece.Kind kind;
   private boolean open;
@@ -143,6 +142,12 @@ public final class Statements {
       COMMAND,
       DELIMITER
     }
+  }
+
+  // Stop after each part of a file so the reader can take a copy's rows before scanning more SQL.
+  interface Parts {
+    /** The next part, or null at the end of the window. */
+    Part next();
   }
 
   private Statements(String text, SyntaxDialect syntax) {
@@ -457,18 +462,15 @@ public final class Statements {
    *
    * @param escapes whether a backslash escapes in a plain string from the offset on
    */
-  static List<Part> parts(
-      String text, int from, Provider provider, String delimiter, boolean escapes) {
+  static Parts parts(String text, int from, Provider provider, String delimiter, boolean escapes) {
     var scan = new Statements(text, provider.dialect().syntax());
-    scan.parts = new ArrayList<>();
+    scan.client = provider.dialect().client();
     scan.delimiter = delimiter;
     scan.escapes = escapes;
     scan.brackets = false;
     scan.quotedNames = false;
-    scan.backslashCommands = provider.dialect().client().backslashCommands();
     scan.i = from;
-    scan.run();
-    return scan.parts;
+    return scan::run;
   }
 
   private static Statements scan(String text, Provider provider) {
@@ -505,7 +507,8 @@ public final class Statements {
     return true;
   }
 
-  private void run() {
+  // Scans the editor's text to its end, or a file to its next part.
+  private Part run() {
     int n = text.length();
     // The first and the past-last offset of what the pending statement holds besides whitespace
     // and comments; -1 while it holds nothing.
@@ -514,14 +517,24 @@ public final class Statements {
     boolean bodies = syntax.atomicBodies() || syntax.triggerBodies();
     while (i < n) {
       int from = i;
-      if (start < 0 && clientLine()) {
-        // A line of the client's own, where a statement could begin, is none.
+      if (start < 0 && syntax.clientDelimiter() && delimiterCommand()) {
+        if (client != null) {
+          return new Part(Part.Kind.DELIMITER, from, i, i, delimiter, escapes);
+        }
+      } else if (start < 0
+          && text.charAt(i) == '\\'
+          && client != null
+          && client.backslashCommands()) {
+        return command();
       } else if (blocks == 0 && text.startsWith(delimiter, i)) {
         i += delimiter.length();
-        finish(start, end, i);
+        var part = finish(start, end, i);
         start = -1;
         head = Head.START;
         parens = 0;
+        if (part != null) {
+          return part;
+        }
       } else if (whitespace(text.charAt(i))) {
         i++;
       } else if (code(bodies)) {
@@ -531,7 +544,7 @@ public final class Statements {
         end = i;
       }
     }
-    finish(start, end, end);
+    return finish(start, end, end);
   }
 
   // Takes a word or another token at i, and follows the parentheses where the syntax has bodies of
@@ -639,38 +652,22 @@ public final class Statements {
     return is;
   }
 
-  // Takes a line that the client reads as its own at i, where a statement could begin: a
-  // DELIMITER, or a command that begins with a backslash; whether there was one.
-  private boolean clientLine() {
-    int from = i;
-    if (syntax.clientDelimiter() && delimiterCommand()) {
-      if (parts != null) {
-        parts.add(new Part(Part.Kind.DELIMITER, from, i, i, delimiter, escapes));
-      }
-      return true;
-    }
-    if (backslashCommands && text.charAt(i) == '\\') {
-      command();
-      return true;
-    }
-    return false;
-  }
-
-  private void finish(int start, int end, int after) {
+  private Part finish(int start, int end, int after) {
     if (start >= 0) {
+      syntax.quotingAfter(CharBuffer.wrap(text, start, end)).ifPresent(this::follow);
+      if (client != null) {
+        return new Part(Part.Kind.STATEMENT, start, end, after, delimiter, escapes);
+      }
       found.add(new Statement(start, end));
       afters.add(after);
-      syntax.quotingAfter(CharBuffer.wrap(text, start, end)).ifPresent(this::follow);
       quotings.add(new Quoting(escapes, brackets, quotedNames));
-      if (parts != null) {
-        parts.add(new Part(Part.Kind.STATEMENT, start, end, after, delimiter, escapes));
-      }
     }
+    return null;
   }
 
   // At a backslash where a statement could begin: takes its line as a command of the client, as
   // psql does with its meta-commands, without the line's end.
-  private void command() {
+  private Part command() {
     int n = text.length();
     int from = i;
     while (i < n && !lineEnd(text.charAt(i))) {
@@ -683,15 +680,15 @@ public final class Statements {
     if (i < n && text.charAt(i) == '\n') {
       i++;
     }
-    parts.add(new Part(Part.Kind.COMMAND, from, end, i, delimiter, escapes));
+    return new Part(Part.Kind.COMMAND, from, end, i, delimiter, escapes);
   }
 
   // Takes how the session reads strings and names from a statement that set it; a file's scan
   // follows its backslashes alone, which a window of it hands on to the next.
   private void follow(Quoting set) {
     escapes = set.escapes();
-    brackets = parts == null && set.brackets();
-    quotedNames = parts == null && set.quotedNames();
+    brackets = client == null && set.brackets();
+    quotedNames = client == null && set.quotedNames();
   }
 
   // Skips a comment, a quoted string or identifier, a parameter or one character. Whether

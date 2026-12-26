@@ -17,7 +17,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
@@ -85,6 +84,8 @@ public final class StatementReader implements Closeable {
   private final int windowSize;
   private final int limit; // the most chars of one step
   private final StringBuilder buffer = new StringBuilder();
+  // Several copies can share the same window of SQL and rows until a fill changes the buffer.
+  private String copyWindow;
   // What was taken of the buffer, and the line and offset there.
   private int at;
   private long line = 1;
@@ -307,8 +308,10 @@ public final class StatementReader implements Closeable {
       fill(wanted);
     }
     int n = buffer.length();
-    int context = Math.max(at - 1, 0); // what a token at the reader follows
-    var window = buffer.substring(context);
+    // Include the preceding character for tokens that depend on it.
+    var window = copyWindow != null ? copyWindow : buffer.substring(Math.max(at - 1, 0));
+    copyWindow = null;
+    int context = n - window.length();
     queue(Statements.parts(window, at - context, provider, delimiter, escapes), window, context);
     if (!ready.isEmpty()) {
       wanted = windowSize;
@@ -361,13 +364,13 @@ public final class StatementReader implements Closeable {
   }
 
   // Queues the parts of the window that what follows in the file cannot change, each with the line
-  // and offset where it begins and where the reader is after it, up to the first copy, as what
-  // follows that is rows, which the scan took for statements.
-  private void queue(List<Statements.Part> parts, String window, int context) throws IOException {
+  // and offset where it begins and where the reader is after it. The scan stops at the first
+  // copy, whose rows the reader takes separately.
+  private void queue(Statements.Parts parts, String window, int context) throws IOException {
     int position = at;
     long lineAt = line;
     long offsetAt = offset;
-    for (var part : parts) {
+    for (var part = parts.next(); part != null; part = parts.next()) {
       int after = part.after() + context;
       if (!whole(part, after)) {
         return;
@@ -387,6 +390,7 @@ public final class StatementReader implements Closeable {
       position = after;
       ready.add(new Taken(step, after, lineAt, offsetAt, part.delimiter(), part.escapes()));
       if (step.orElse(null) instanceof Copy) {
+        copyWindow = window;
         return;
       }
     }
@@ -460,6 +464,7 @@ public final class StatementReader implements Closeable {
   // Reads until the buffer holds at least the given chars past the reader, or the file ends;
   // drops what was taken before, but the one char a token may follow.
   private void fill(int chars) throws IOException {
+    copyWindow = null;
     if (at > windowSize && at > buffer.length() / 2) {
       buffer.delete(0, at - 1);
       at = 1;
@@ -655,6 +660,9 @@ public final class StatementReader implements Closeable {
 
     // Reads the rows to their end, unread.
     void skip() throws IOException {
+      if (over) {
+        return;
+      }
       var unread = new char[CHUNK];
       while (read(unread, 0, unread.length) >= 0) {
         // dropped
