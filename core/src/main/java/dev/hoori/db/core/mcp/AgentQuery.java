@@ -155,7 +155,8 @@ public final class AgentQuery {
     }
     long started = System.nanoTime();
     var builder = new DocumentBuilder(maxRows);
-    var step = AgentDocuments.run(session, database, statement, builder, builder::apply);
+    var run = AgentDocuments.run(session, database, statement, builder::add);
+    var step = builder.read(run::next, run::close);
     return outcome(builder, step, elapsed(started), step.connectionLost());
   }
 
@@ -312,7 +313,11 @@ public final class AgentQuery {
 
     @Override
     void add(Result.Rows rows) {
-      for (var document : rows.documents()) {
+      add(rows.documents());
+    }
+
+    void add(List<Document> documents) {
+      for (var document : documents) {
         if (!addDocument(document)) {
           break;
         }

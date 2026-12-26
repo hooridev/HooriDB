@@ -1,7 +1,6 @@
 package dev.hoori.db.core.document;
 
 import dev.hoori.db.core.data.Field;
-import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.execution.Abandoned;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
@@ -44,6 +43,7 @@ public final class DocumentRun {
   private final String statement;
   private final Consumer<String> use;
   private final Purpose purpose;
+  private final Consumer<List<Document>> batches;
   private DocumentSession.Cursor cursor;
   private List<Field> fields;
   private long read; // documents given so far of the cursor
@@ -68,12 +68,28 @@ public final class DocumentRun {
       Script.Parsed parsed,
       Consumer<String> use,
       Purpose purpose) {
+    this(session, database, parsed, use, purpose, null);
+  }
+
+  /**
+   * With a recipient for the documents, each batch, even an empty one, goes straight to it
+   * instead of becoming a grid in the portion. Counts, messages and failures still come with
+   * the portion, including failures of a command that also gave a reply.
+   */
+  public DocumentRun(
+      DocumentSession session,
+      String database,
+      Script.Parsed parsed,
+      Consumer<String> use,
+      Purpose purpose,
+      Consumer<List<Document>> batches) {
     this.session = session;
     this.database = database;
     this.parsed = parsed;
     this.statement = parsed.statement();
     this.use = use;
     this.purpose = purpose;
+    this.batches = batches;
   }
 
   /** Its results up to the given number of documents, then as many more. */
@@ -127,7 +143,7 @@ public final class DocumentRun {
       }
       case NAME -> {
         over = true;
-        results.add(rows(List.of(Document.of("name", on(request))), 0));
+        rows(results, List.of(Document.of("name", on(request))));
       }
       default -> send(request, count, results, messages);
     }
@@ -154,21 +170,18 @@ public final class DocumentRun {
         cursor = session.cursor(purpose, on, reply);
         more(count, results);
       }
-      case COUNT -> {
+      case COUNT, ESTIMATE -> {
         over = true;
-        results.add(single("count", counted(reply)));
-      }
-      case ESTIMATE -> {
-        over = true;
-        results.add(single("count", number(reply.get("n"))));
+        long n = request.shape() == Request.Shape.COUNT ? counted(reply) : number(reply.get("n"));
+        rows(results, List.of(Document.of("count", n)));
       }
       case VALUES -> {
         over = true;
-        results.add(rows(values(reply), 0));
+        rows(results, values(reply));
       }
       case DATABASES -> {
         over = true;
-        results.add(rows(documents(reply.get("databases")), 0));
+        rows(results, documents(reply.get("databases")));
       }
       case WRITE -> {
         over = true;
@@ -203,7 +216,7 @@ public final class DocumentRun {
   private void replied(Document reply, List<Result> results) {
     var entries =
         reply.entries().stream().filter(e -> !SESSION_FIELDS.contains(e.name())).toList();
-    results.add(rows(List.of(new Document(entries)), 0));
+    rows(results, List.of(new Document(entries)));
     // A write sent as a command, which may have written some of its documents.
     failures(reply, "The write failed", results);
   }
@@ -217,7 +230,7 @@ public final class DocumentRun {
       over = true;
       cursor = null;
     }
-    results.add(rows(documents, read));
+    rows(results, documents);
     read += documents.size();
   }
 
@@ -275,24 +288,20 @@ public final class DocumentRun {
     }
   }
 
-  // The fields are those of the first documents, which those after them keep.
-  private Result.Rows rows(List<Document> documents, long from) {
+  private void rows(List<Result> results, List<Document> documents) {
+    if (batches != null) {
+      batches.accept(List.copyOf(documents));
+      return;
+    }
+    // The fields are those of the first documents, which those after them keep.
     if (fields == null) {
-      fields = Values.found(documents);
+      fields = Collections.unmodifiableList(Values.found(documents));
     }
     var rows = new ArrayList<List<Object>>(documents.size());
     for (var document : documents) {
       rows.add(Values.row(fields, document));
     }
-    return new Result.Rows(fields, from, Collections.unmodifiableList(rows), documents);
-  }
-
-  private static Result.Rows single(String name, long n) {
-    return new Result.Rows(
-        List.of(new Field(name, "long", Kind.INTEGER)),
-        0,
-        List.of(List.of(n)),
-        List.of(Document.of(name, n)));
+    results.add(new Result.Rows(fields, read, Collections.unmodifiableList(rows), documents));
   }
 
   private static List<Document> documents(Object value) {
