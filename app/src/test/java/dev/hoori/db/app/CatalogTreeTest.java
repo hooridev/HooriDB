@@ -100,7 +100,7 @@ class CatalogTreeTest {
     var options = ConsoleEditorTest.options(columnsTree);
     assertTrue(options.contains("ITEM_ID"), options.toString());
 
-    rig.run(
+    rig.trees(
         app,
         "key Escape\nframe\n" + menu("ORDERS") + "snap database\nkey Escape\nframe\n"
             + menu("PUBLIC") + "snap schema\n");
@@ -183,7 +183,7 @@ class CatalogTreeTest {
     rig.secrets.stored.put(SHOP.id(), PASSWORD);
     rig.secrets.stored.put(LEGACY.id(), PASSWORD);
     var app = rig.app(SHOP, LEGACY);
-    rig.run(
+    rig.trees(
         app,
         START + open("shop-prod") + SETTLE + """
         snap asked
@@ -328,7 +328,7 @@ class CatalogTreeTest {
     String loading = rig.view(app, open("shop"));
     assertTrue(loading.contains("\"Loading…\""), loading);
     schemas.countDown();
-    rig.run(
+    rig.trees(
         app,
         SETTLE + "snap schemas\n" + open("public") + SETTLE + "snap tables\n" + open("orders")
             + SETTLE + "snap columns\n");
@@ -411,7 +411,7 @@ class CatalogTreeTest {
     rig.servers.serve(MARIA, Provider.MARIADB, "11.4.2-MariaDB", outline + "  archives\n");
     var app = rig.app(INVENTORY);
     rig.ready(app, INVENTORY);
-    rig.run(app, START + open("inventory") + SETTLE + open("store") + SETTLE + """
+    rig.trees(app, START + open("inventory") + SETTLE + open("store") + SETTLE + """
             press role=treeitem label="accounts"
             frame
             type "a"
@@ -509,7 +509,7 @@ class CatalogTreeTest {
     rig.ready(app, SHOP);
     rig.servers.fail(
         "open " + PG + "/postgres", FakeServers.notConnected(Failure.NO_SUCH_DATABASE));
-    rig.run(
+    rig.trees(
         app,
         START + open("shop-prod") + SETTLE + open("postgres") + SETTLE
             + "press role=treeitem label=\"The database could not be opened\"\nframe\nsnap failed\n"
@@ -541,7 +541,7 @@ class CatalogTreeTest {
     var app = rig.app(SHOP, LEGACY);
     rig.ready(app, SHOP, LEGACY);
     var slow = rig.servers.hold("databases " + PG);
-    rig.run(app, START + open("shop-prod") + open("legacy") + "snap both\n");
+    rig.trees(app, START + open("shop-prod") + open("legacy") + "snap both\n");
     // The other server's databases were read while the first still had not answered.
     eventually(() -> rig.servers.done.contains("databases " + MYSQL));
     assertEquals(1, slow.getCount());
@@ -579,7 +579,7 @@ class CatalogTreeTest {
             + open("public")
             + SETTLE);
     var first = rig.servers.hold("columns " + PG + "/shop.public.customers");
-    rig.run(
+    rig.trees(
         app,
         open("customers") + open("orders") + open("order_totals") + open("invoices")
             + "snap asked\n");
@@ -617,7 +617,7 @@ class CatalogTreeTest {
       var failure = dev.hoori.db.core.catalog.CatalogException.Failure.valueOf(c[0]);
       rig.servers.fail(key, FakeServers.notRead(failure));
       String name = c[0].toLowerCase();
-      rig.run(
+      rig.trees(
           app,
           (first
                   ? open("sales") + SETTLE + "press role=treeitem label=\"" + c[1] + "\"\nframe\n"
@@ -632,7 +632,7 @@ class CatalogTreeTest {
       assertTrue(rows(tree).contains("    public"), "the rest stays: " + tree);
     }
     rig.servers.heal(key);
-    rig.run(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
+    rig.trees(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
     assertTrue(rows(rig.tree("end")).contains("      invoices"), rig.tree("end"));
   }
 
@@ -696,7 +696,7 @@ class CatalogTreeTest {
         .withHost(dir.resolve("local.sqlite").toString())
         .withDatabase("main");
     var app = rig.app(local, DocumentConsoleTest.DOCS);
-    rig.run(
+    rig.trees(
         app,
         START + menu("local") + "snap file\nkey Escape\nframe\n" + menu("docs") + "snap docs\n");
     var file = rig.tree("file");
@@ -765,7 +765,7 @@ class CatalogTreeTest {
   void disconnectClosesTheConnectionsAndFoldsTheNode() throws Exception {
     var app = rig.app(SHOP);
     rig.ready(app, SHOP);
-    rig.run(app, START + open("shop-prod") + SETTLE + open("analytics") + SETTLE + "snap menu\n");
+    rig.trees(app, START + open("shop-prod") + SETTLE + open("analytics") + SETTLE + "snap menu\n");
     String end = rig.view(app, menu("shop-prod", "Disconnect"));
     assertEquals(List.of("shop-prod"), rows(end));
     assertTrue(row(end, "shop-prod").contains("expanded=false"), end);
@@ -778,7 +778,7 @@ class CatalogTreeTest {
   void editingOrDeletingAConnectedConnectionAsksToDisconnectFirst() throws Exception {
     var app = rig.app(SHOP);
     rig.ready(app, SHOP);
-    rig.run(
+    rig.trees(
         app,
         START + open("shop-prod") + SETTLE + menu("shop-prod", "Profile", "Edit…") + "snap asked\n"
             + "press role=button label=\"Disconnect\"\nframe\nadvance 1\nframe\nawait\nframe\n"
@@ -1196,7 +1196,7 @@ class CatalogTreeTest {
     rig.servers.serve(PG, Provider.POSTGRESQL, "16.4", FK_OUTLINE);
     var app = rig.app(SHOP);
     rig.ready(app, SHOP);
-    rig.run(
+    rig.trees(
         app,
         START
             + open("shop-prod")

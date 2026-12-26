@@ -140,6 +140,10 @@ class DriversTest {
     }
   }
 
+  void trees(App<State> app, String script) throws IOException {
+    TreeText.run(script, app, dir.resolve("out"));
+  }
+
   void run(App<State> app, String script) throws IOException {
     Script.run(script, app, dir.resolve("out"));
   }
@@ -222,7 +226,7 @@ class DriversTest {
     var app = app();
     run(app, START);
     repository.opening = new CountDownLatch(1);
-    run(app, """
+    trees(app, """
         press role=button label="New connection"
         frame
         advance 1
@@ -237,7 +241,7 @@ class DriversTest {
     assertTrue(waiting.contains("role=status label=\"Reading the versions\""), waiting);
     assertTrue(waiting.contains("text \"Recommended\""), waiting);
     repository.opening.countDown();
-    run(app, SETTLE + LIST + "snap listed\nkey Escape\nframe\nadvance 1\nframe\n" + CLOSE_DRIVER);
+    trees(app, SETTLE + LIST + "snap listed\nkey Escape\nframe\nadvance 1\nframe\n" + CLOSE_DRIVER);
     String listed = tree("listed");
     assertFalse(listed.contains("Reading the versions"), listed);
     assertTrue(block(listed, "role=option label=\"Recommended\"").contains("\"42.7.14\""), listed);
@@ -245,7 +249,7 @@ class DriversTest {
     assertTrue(block(listed, "role=option label=\"42.7.14\"").contains("\"recommended\""));
     assertTrue(listed.contains("role=option label=\"" + OLD + "\""), listed);
     repository.offline = true;
-    run(app, ConnectionsTest.provider("MySQL") + SETTLE + DRIVER + "snap failed\n");
+    trees(app, ConnectionsTest.provider("MySQL") + SETTLE + DRIVER + "snap failed\n");
     String failed = tree("failed");
     assertTrue(
         failed.contains(
@@ -254,7 +258,7 @@ class DriversTest {
         failed);
     assertTrue(failed.contains("role=button label=\"Read the versions again\""), failed);
     repository.offline = false;
-    run(app, """
+    trees(app, """
         press role=button label="Read the versions again"
         frame
         """ + SETTLE + "snap again\n");
@@ -264,7 +268,7 @@ class DriversTest {
   @Test
   void aChosenVersionIsTestedAndSaved() throws Exception {
     var app = app();
-    run(
+    trees(
         app,
         START + NEW_SHOP + choose(OLD) + CLOSE_DRIVER + "await\nframe\n" + TEST + "snap asked\n"
             + """
@@ -297,7 +301,7 @@ class DriversTest {
   @Test
   void aYoungVersionIsWarnedOfWithWhatItsDriverLineSays() throws Exception {
     var app = app();
-    run(
+    trees(
         app,
         START + NEW_SHOP + choose(YOUNG) + "await\nframe\nsnap young\n" + CLOSE_DRIVER
             + "snap young-general\n" + DRIVER + pick("Recommended")
@@ -335,7 +339,7 @@ class DriversTest {
     run(app, START + NEW_SHOP + choose(YOUNG) + "await\nframe\n");
     app.state().dialogs.dialog.versions.failed = new IOException("denied");
     app.invalidate();
-    run(app, "frame\nsnap failed\n");
+    trees(app, "frame\nsnap failed\n");
     String failed = tree("failed");
     assertFalse(line(failed, "#driver-version").contains("warning="), failed);
     assertTrue(
@@ -350,14 +354,14 @@ class DriversTest {
     var app = app();
     run(app, START + NEW_SHOP + DRIVER);
     repository.dating = new CountDownLatch(1);
-    run(app, pick(LOWER) + "snap dating\n");
+    trees(app, pick(LOWER) + "snap dating\n");
     String dating = tree("dating");
     assertTrue(
         dating.contains("role=status label=\"Looking up when " + LOWER + " was published\""),
         dating);
     assertFalse(dating.contains("role=note"), dating);
     repository.dating.countDown();
-    run(app, SETTLE + "snap lower\n");
+    trees(app, SETTLE + "snap lower\n");
     String lower = tree("lower");
     assertTrue(line(lower, "#driver-version").contains(". Only 1 day old: "), lower);
     assertFalse(lower.contains("Looking up when"), lower);
@@ -863,7 +867,7 @@ class DriversTest {
     var s = app.state();
     s.rememberPassword(shop.id(), FakeSecrets.PASSWORD.toCharArray());
     assertTrue(s.claimForDelete(FakeDrivers.DRIVER, OLD));
-    run(app, CatalogRig.open("shop-prod") + SETTLE + SETTLE + "snap asked\n");
+    trees(app, CatalogRig.open("shop-prod") + SETTLE + SETTLE + "snap asked\n");
     String asked = tree("asked");
     assertTrue(
         line(asked, "role=note").contains("\"Download PostgreSQL JDBC " + OLD + "?\""), asked);
@@ -962,7 +966,7 @@ class DriversTest {
         .withDriverVersion(OLD));
     run(app, START + edit("db.example.com") + SETTLE);
     assertEquals(0, repository.listings(Provider.POSTGRESQL), repository.calls.toString());
-    run(app, choose("Recommended") + "await\nframe\nsnap recommended\n");
+    trees(app, choose("Recommended") + "await\nframe\nsnap recommended\n");
     assertEquals(2, repository.listings(Provider.POSTGRESQL), repository.calls.toString());
     assertTrue(
         tree("recommended").contains("\"PostgreSQL JDBC 42.7.14, not downloaded yet ("),
@@ -985,7 +989,7 @@ class DriversTest {
     var app = app(profile);
     run(app, START + edit("db.example.com") + SETTLE + DRIVER);
     repository.offline = true;
-    run(
+    trees(
         app,
         pick("Recommended") + "await\nframe\n" + CLOSE_DRIVER + TEST + SETTLE + SETTLE + SETTLE
             + "snap tested\n");
@@ -1006,7 +1010,7 @@ class DriversTest {
     run(app, START + NEW_SHOP);
     repository.offline = false;
     repository.publish("42.7.16", FakeDrivers.NOW.minus(Duration.ofDays(10)));
-    run(app, VERSIONS + "snap missing\n");
+    trees(app, VERSIONS + "snap missing\n");
     String missing = tree("missing");
     assertTrue(missing.contains("role=option label=\"42.7.16\""), "the dialog's list: " + missing);
     var recommended = block(missing, "role=option label=\"Recommended\"");
@@ -1017,13 +1021,13 @@ class DriversTest {
     var found = fetch.known;
     fetch.known = new Fetch.Looking(Provider.POSTGRESQL);
     app.invalidate();
-    run(app, "frame\nsnap pending\n");
+    trees(app, "frame\nsnap pending\n");
     fetch.known = found;
     String pending = tree("pending");
     assertTrue(pending.contains("role=status label=\"Looking up the version to use\""), pending);
     assertFalse(block(pending, "role=option label=\"Recommended\"").contains("42.7."), pending);
     // Test connection looks it up again; then Recommended names what the lookup found.
-    run(
+    trees(
         app,
         "key Escape\nframe\nadvance 1\nframe\n" + CLOSE_DRIVER + TEST + SETTLE + "snap asked\n"
             + VERSIONS + "snap found\n");
@@ -1087,7 +1091,7 @@ class DriversTest {
     var app = app(ConnectionProfile.of(Provider.POSTGRESQL)
         .withHost("db.example.com")
         .withDriverVersion(YOUNG));
-    run(app, START + edit("db.example.com") + SETTLE + "snap edit\n");
+    trees(app, START + edit("db.example.com") + SETTLE + "snap edit\n");
     String edit = tree("edit");
     var warning = "warning=\"Only 1 day old: recommended after 3 days.\"";
     assertTrue(line(edit, "#type").contains(warning), edit);
@@ -1095,7 +1099,7 @@ class DriversTest {
     // The list, read as the Driver tab opens, fails without a network: the age is known from
     // the date all the same.
     repository.offline = true;
-    run(app, DRIVER + "snap failed\n" + CLOSE_DRIVER + "snap closed\n");
+    trees(app, DRIVER + "snap failed\n" + CLOSE_DRIVER + "snap closed\n");
     assertEquals(1, repository.listings(Provider.POSTGRESQL), repository.calls.toString());
     assertTrue(tree("failed").contains("Its versions could not be read."), tree("failed"));
     assertTrue(line(tree("closed"), "#type").contains(warning), tree("closed"));
@@ -1168,7 +1172,7 @@ class DriversTest {
     var app = app(ConnectionProfile.of(Provider.POSTGRESQL)
         .withHost("db.example.com")
         .withDriverVersion("42.9.0"));
-    run(
+    trees(
         app,
         START + edit("db.example.com") + SETTLE + "snap edit\n" + DRIVER + "snap driver\n"
             + CLOSE_DRIVER + "snap closed\n");
@@ -1183,7 +1187,7 @@ class DriversTest {
   @Test
   void aYoungChosenVersionWarnsUnderType() throws Exception {
     var app = app();
-    run(
+    trees(
         app,
         START + NEW_SHOP + choose(OLD) + CLOSE_DRIVER + "snap old\n" + choose(YOUNG) + CLOSE_DRIVER
             + "await\nframe\nsnap young\n");

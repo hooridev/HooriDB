@@ -111,7 +111,7 @@ class FoldersTest {
   @Test
   void aFolderIsMadeRenamedAndDeletedWithWhatItHeldMovedUp() throws Exception {
     var app = c.app(new Workspace(List.of(SHOP, INVENTORY)));
-    c.run(
+    c.trees(
         app,
         START + add("New folder…") + "snap asked\n" + name("Prod") + "snap made\n"
             + moveTo("shop-prod", "Prod") + "snap moved\n"
@@ -146,7 +146,7 @@ class FoldersTest {
   void anEmptyFolderIsDeletedAtOnce() throws Exception {
     var empty = folder("empty", false);
     var app = c.app(new Workspace(List.of(empty)));
-    c.run(app, START + "snap start\n" + menu("empty", "Delete…") + SETTLE + "snap end\n");
+    c.trees(app, START + "snap start\n" + menu("empty", "Delete…") + SETTLE + "snap end\n");
     var start = c.tree("start");
     assertFalse(start.contains("No connections yet"), start);
     assertEquals(List.of("empty"), rows(start));
@@ -190,12 +190,12 @@ class FoldersTest {
     var openedTree = c.view(app, START + open("team") + SETTLE);
     assertEquals(List.of("shop-prod", "team", "  inventory"), rows(openedTree));
     var again = c.restarted();
-    c.run(
+    c.trees(
         again,
         START + "snap again\n" + "press role=treeitem label=\"team\"\nkey ArrowLeft\n" + "frame\n"
             + SETTLE);
     assertEquals(List.of("shop-prod", "team", "  inventory"), rows(c.tree("again")));
-    c.run(c.restarted(), START + "snap closed\n");
+    c.trees(c.restarted(), START + "snap closed\n");
     assertEquals(List.of("shop-prod", "team"), rows(c.tree("closed")));
   }
 
@@ -272,7 +272,7 @@ class FoldersTest {
     assertTrue(line(moved, "#connected").contains("1 connected"), moved);
     assertTrue(moved.contains("role=tab label=\"customers"), moved);
     assertEquals(2, app.state().tabs.main().active().tabs().size(), moved);
-    c.run(
+    c.trees(
         app,
         drag("shop", before("team"), "database") + "snap stays\n"
             + drag("shop-prod", before("team"), "dragged") + SETTLE + "snap back\n");
@@ -319,7 +319,8 @@ class FoldersTest {
     c.ready(app, SHOP);
     c.run(app, START + menu("shop-prod", "New console") + SETTLE + type(COUNT) + RUN + SAVED);
     assertEquals(1, app.state().keeping.history.size());
-    c.run(app, menu("prod", "Delete…") + "snap asked\n" + DELETE_CONTENTS + SETTLE + "snap end\n");
+    c.trees(
+        app, menu("prod", "Delete…") + "snap asked\n" + DELETE_CONTENTS + SETTLE + "snap end\n");
     var asked = c.tree("asked");
     assertTrue(line(asked, "role=dialog").contains("label=\"Delete folder\""), asked);
     assertTrue(asked.contains("It holds 2 connections, its folders included."), asked);
@@ -369,7 +370,7 @@ class FoldersTest {
     c.secrets.stored.put(SHOP.id(), PASSWORD);
     c.run(app, START);
     c.secrets.gate = new CountDownLatch(1);
-    c.run(
+    c.trees(
         app,
         menu("prod", "Delete…") + DELETE_CONTENTS + "snap waiting\nadvance 6\nframe\nframe\n"
             + "snap slow\npress role=button label=\"Cancel\"\nframe\nsnap given\n");
@@ -416,7 +417,7 @@ class FoldersTest {
     var consoles = app.state().consoles(null);
     assertEquals(2, consoles.size());
     consoles.forEach(x -> assertEquals(Transaction.OPEN, x.transaction));
-    c.run(
+    c.trees(
         app,
         menu("prod", "Delete…") + DELETE_CONTENTS + OPENED + "snap first\n"
             + "press #answer-cancel\nframe\n" + OPENED + SETTLE + "snap cancelled\n");
