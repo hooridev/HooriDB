@@ -9,9 +9,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.StringJoiner;
 
 /** The evidence collected as one table progresses from its catalog metadata to its remaining rows. */
 final class TableCheck {
+  // Each EXISTS may need a plan for every partition. A timeout also costs the entire batch.
+  private static final int INDEX_BATCH_SIZE = 4;
+
   // Leave room for the rest of the projection on servers with a target-list limit.
   private static final int CHUNK_SIZE = 500;
 
@@ -84,29 +88,38 @@ final class TableCheck {
     if (indexed.isEmpty()) {
       return unindexed;
     }
-    boolean hasAnyRow = exists("SELECT EXISTS (SELECT 1 FROM " + qualified + ")");
-    if (!hasAnyRow) {
+    var rows = query("SELECT EXISTS (SELECT 1 FROM " + qualified + ")", rs -> rs.getBoolean(1));
+    if (rows.isEmpty() || !rows.getFirst()) {
       settleRemaining(new Verdict.EmptyTable());
       return List.of();
     }
-    for (var column : indexed) {
-      String col = sql.provider().quote(column.name());
-      String query = "SELECT EXISTS (SELECT 1 FROM " + qualified + " WHERE " + col + " IS NULL)";
-      boolean hasNull = exists(query);
-      verdicts.put(
-          column.name(),
-          hasNull
-              ? new Verdict.HasNulls(
-                  Verdict.HasNulls.Evidence.INDEX, OptionalLong.empty(), Optional.empty())
-              : new Verdict.CouldBeNotNull(
-                  Verdict.CouldBeNotNull.Source.INDEX, OptionalLong.empty()));
+    for (int start = 0; start < indexed.size(); start += INDEX_BATCH_SIZE) {
+      checkIndexBatch(indexed.subList(start, Math.min(start + INDEX_BATCH_SIZE, indexed.size())));
     }
     return unindexed;
   }
 
-  private boolean exists(String query) throws QueryException {
-    var rows = query(query, rs -> rs.getBoolean(1));
-    return !rows.isEmpty() && rows.getFirst();
+  private void checkIndexBatch(List<ColumnInfo> batch) throws QueryException {
+    var statement = new StringJoiner(", ", "SELECT ", "");
+    for (var column : batch) {
+      var name = sql.quote(column.name());
+      statement.add("EXISTS (SELECT 1 FROM " + qualified + " WHERE " + name + " IS NULL)");
+    }
+    var rows = query(statement.toString(), rs -> {
+      var found = new HashMap<String, Verdict>();
+      for (int i = 0; i < batch.size(); i++) {
+        found.put(batch.get(i).name(), indexVerdict(rs.getBoolean(i + 1)));
+      }
+      return found;
+    });
+    rows.forEach(verdicts::putAll);
+  }
+
+  private static Verdict indexVerdict(boolean hasNull) {
+    return hasNull
+        ? new Verdict.HasNulls(
+            Verdict.HasNulls.Evidence.INDEX, OptionalLong.empty(), Optional.empty())
+        : new Verdict.CouldBeNotNull(Verdict.CouldBeNotNull.Source.INDEX, OptionalLong.empty());
   }
 
   /** With a limit, return just the columns that still need a full count. Zero reads every row. */

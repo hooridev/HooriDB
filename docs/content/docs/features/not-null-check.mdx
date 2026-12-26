@@ -25,7 +25,7 @@ Set **Timeout** and press **Check**. The default is 30 seconds **per statement**
 
 1. A foreign key with `ON DELETE SET NULL` or `ON UPDATE SET NULL` may need to write `NULL`. HooriDB flags the affected columns.
 2. For columns without a usable index, statistics reporting nulls can rule out a column without reading its rows. Statistics may be stale. After filling in missing values, turn on **Re-check statistics** to check those columns against the current data.
-3. For columns that lead a usable B-tree index, HooriDB tests whether a null exists and distinguishes an empty table from a populated one.
+3. For columns that lead a usable B-tree index, HooriDB first checks whether the table is empty. If it has rows, each statement tests up to four indexed columns for nulls. The group shares one timeout. If the statement fails or times out, the whole group stays unresolved. HooriDB keeps results from earlier statements and skips the rest of the table.
 4. For the remaining columns it checks up to 10,000 rows for nulls. If the probe reads fewer rows than that, it covers the whole table.
 5. Where a full count is still needed, HooriDB compares the row count with the count of non-null values in each remaining column. The probe and full count each group up to 500 columns per query. Very wide tables can require several passes.
 
