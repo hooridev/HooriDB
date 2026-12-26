@@ -30,7 +30,9 @@ import tools.jackson.databind.node.ObjectNode;
  */
 final class JsonFile {
 
-  private static final Object SAVING = new Object();
+  // The stores use a fixed set of file names. Sharing each lock across folders covers aliases of
+  // the same folder without keeping a lock for every workspace ever opened.
+  private static final ConcurrentHashMap<String, Object> SAVING = new ConcurrentHashMap<>();
 
   // The files whose last load did not understand them, of any store that keeps them: what a save
   // finds there may have been mended by hand since, and what it holds is not in what it writes.
@@ -181,7 +183,7 @@ final class JsonFile {
    * file after a {@link #load} that failed, is kept as {@link #setAside} first, in place of an
    * older copy. Both are readable and writable by their owner alone where the file system has
    * POSIX permissions. Bytes beyond the size a load reads are refused, and the file stays. One save
-   * runs at a time; which of two saves lands last is for the caller to order.
+   * runs at a time per file name. Which of two saves lands last is for the caller to order.
    *
    * @return whether it kept a copy of the file it replaced
    */
@@ -190,9 +192,8 @@ final class JsonFile {
       throw new IOException("Cannot save the " + what + " in " + file + ": it would be larger than "
           + (maxSize >> 20) + " MB.");
     }
-    // Two saves at once would each find the unreadable file, and the second would copy the first
-    // one's new file over the copy of it.
-    synchronized (SAVING) {
+    // Keep the check, any backup and the replacement together even across store instances.
+    synchronized (SAVING.computeIfAbsent(name, _ -> new Object())) {
       try {
         return write(bytes, check);
       } catch (IOException e) {
